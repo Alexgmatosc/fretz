@@ -682,11 +682,20 @@ export class AlphaTabBridge {
     const savedTick = this.lastTick;
     const wasPlaying = this.isPlaying;
 
-    const unsubscribe = this.api.midiLoaded.on(() => {
-      unsubscribe();
+    let unsubscribe: (() => void) | null = null;
+    let handled = false;
+
+    const handler = () => {
+      // Ignore any synchronous replay fired during `.on(handler)` before loadMidiForScore() runs
+      if (!this.isInternalMidiReload || handled) return;
+      handled = true;
       this.isInternalMidiReload = false;
-      if (this.pendingMidiReloadUnsub === unsubscribe) {
-        this.pendingMidiReloadUnsub = null;
+
+      if (unsubscribe) {
+        unsubscribe();
+        if (this.pendingMidiReloadUnsub === unsubscribe) {
+          this.pendingMidiReloadUnsub = null;
+        }
       }
       if (this.isDisposed) return;
 
@@ -702,8 +711,10 @@ export class AlphaTabBridge {
       if (wasPlaying) {
         this.api.play();
       }
-    });
+    };
 
+    this.isInternalMidiReload = false;
+    unsubscribe = this.api.midiLoaded.on(handler);
     this.pendingMidiReloadUnsub = unsubscribe;
     this.isInternalMidiReload = true;
     this.api.loadMidiForScore();
