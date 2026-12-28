@@ -182,12 +182,114 @@ export function analyzeTrackDifficulty(notes: NoteEvent[], measures: MeasureInfo
   return smoothed;
 }
 
-const CALM_BG: RGB = { r: 16, g: 24, b: 36 }; // Deep slate-blue (calm)
-const MID_BG: RGB = { r: 30, g: 22, b: 44 }; // Warm indigo-violet (moderate)
-const HOT_BG: RGB = { r: 58, g: 16, b: 28 }; // Deep crimson-magenta (intense/solo)
+export interface DifficultyGradientPalette {
+  baseStart: RGB;
+  baseEnd: RGB;
+  orbA: RGB;
+  orbB: RGB;
+  orbC: RGB;
+}
+
+interface PaletteStop {
+  at: number;
+  baseStart: RGB;
+  baseEnd: RGB;
+  orbA: RGB;
+  orbB: RGB;
+  orbC: RGB;
+}
+
+const GRADIENT_STOPS: readonly PaletteStop[] = [
+  {
+    // 0.00 — Calm: Midnight Ocean & Aurora Teal
+    at: 0.0,
+    baseStart: { r: 7, g: 17, b: 36 },
+    baseEnd: { r: 12, g: 32, b: 54 },
+    orbA: { r: 14, g: 165, b: 233 }, // Sky cyan
+    orbB: { r: 20, g: 184, b: 166 }, // Aurora teal
+    orbC: { r: 79, g: 70, b: 229 }, // Deep indigo
+  },
+  {
+    // 0.35 — Groove: Royal Velvet Violet & Cobalt
+    at: 0.35,
+    baseStart: { r: 18, g: 11, b: 41 },
+    baseEnd: { r: 36, g: 17, b: 69 },
+    orbA: { r: 139, g: 92, b: 246 }, // Electric violet
+    orbB: { r: 59, g: 130, b: 246 }, // Cobalt blue
+    orbC: { r: 192, g: 38, b: 211 }, // Vivid orchid
+  },
+  {
+    // 0.68 — Intense: Studio Burgundy, Magenta & Ember
+    at: 0.68,
+    baseStart: { r: 36, g: 9, b: 30 },
+    baseEnd: { r: 74, g: 15, b: 50 },
+    orbA: { r: 225, g: 29, b: 72 }, // Crimson rose
+    orbB: { r: 217, g: 70, b: 239 }, // Neon fuchsia
+    orbC: { r: 245, g: 158, b: 11 }, // Warm amber
+  },
+  {
+    // 1.00 — Frenetic Solo: Molten Scarlet & Solar Orange
+    at: 1.0,
+    baseStart: { r: 42, g: 7, b: 16 },
+    baseEnd: { r: 92, g: 17, b: 24 },
+    orbA: { r: 239, g: 68, b: 68 }, // Vivid red
+    orbB: { r: 249, g: 115, b: 22 }, // Solar orange
+    orbC: { r: 251, g: 191, b: 36 }, // Molten gold
+  },
+];
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
+}
+
+function lerpRgbInto(a: RGB, b: RGB, t: number, out: RGB): RGB {
+  out.r = Math.round(lerp(a.r, b.r, t));
+  out.g = Math.round(lerp(a.g, b.g, t));
+  out.b = Math.round(lerp(a.b, b.b, t));
+  return out;
+}
+
+export function createGradientPaletteScratch(): DifficultyGradientPalette {
+  return {
+    baseStart: { r: 0, g: 0, b: 0 },
+    baseEnd: { r: 0, g: 0, b: 0 },
+    orbA: { r: 0, g: 0, b: 0 },
+    orbB: { r: 0, g: 0, b: 0 },
+    orbC: { r: 0, g: 0, b: 0 },
+  };
+}
+
+/**
+ * Samples a 4-stop multi-layer studio gradient palette (base gradient + 3 drifting aurora orbs)
+ * into a pre-allocated scratch object with zero per-frame allocations.
+ */
+export function sampleDifficultyGradient(
+  intensity: number,
+  out: DifficultyGradientPalette,
+): DifficultyGradientPalette {
+  const t = clamp01(intensity);
+  let low = GRADIENT_STOPS[0]!;
+  let high = GRADIENT_STOPS[GRADIENT_STOPS.length - 1]!;
+
+  for (let i = 0; i < GRADIENT_STOPS.length - 1; i++) {
+    const a = GRADIENT_STOPS[i]!;
+    const b = GRADIENT_STOPS[i + 1]!;
+    if (t >= a.at && t <= b.at) {
+      low = a;
+      high = b;
+      break;
+    }
+  }
+
+  const span = Math.max(0.0001, high.at - low.at);
+  const k = clamp01((t - low.at) / span);
+
+  lerpRgbInto(low.baseStart, high.baseStart, k, out.baseStart);
+  lerpRgbInto(low.baseEnd, high.baseEnd, k, out.baseEnd);
+  lerpRgbInto(low.orbA, high.orbA, k, out.orbA);
+  lerpRgbInto(low.orbB, high.orbB, k, out.orbB);
+  lerpRgbInto(low.orbC, high.orbC, k, out.orbC);
+  return out;
 }
 
 /**
@@ -195,17 +297,9 @@ function lerp(a: number, b: number, t: number): number {
  * so guitar strings, frets, and note markers stay crisp at every level.
  */
 export function sampleDifficultyBgColor(intensity: number, out: RGB): RGB {
-  const t = clamp01(intensity);
-  if (t <= 0.5) {
-    const k = t * 2;
-    out.r = lerp(CALM_BG.r, MID_BG.r, k);
-    out.g = lerp(CALM_BG.g, MID_BG.g, k);
-    out.b = lerp(CALM_BG.b, MID_BG.b, k);
-  } else {
-    const k = (t - 0.5) * 2;
-    out.r = lerp(MID_BG.r, HOT_BG.r, k);
-    out.g = lerp(MID_BG.g, HOT_BG.g, k);
-    out.b = lerp(MID_BG.b, HOT_BG.b, k);
-  }
+  const palette = sampleDifficultyGradient(intensity, createGradientPaletteScratch());
+  out.r = palette.baseEnd.r;
+  out.g = palette.baseEnd.g;
+  out.b = palette.baseEnd.b;
   return out;
 }

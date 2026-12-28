@@ -1,8 +1,12 @@
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { AlertTriangle, Camera, RotateCcw, Sparkles } from 'lucide-react';
 import * as THREE from 'three';
-import { sampleDifficultyBgColor } from '../../core/music/DifficultyAnalyzer';
+import {
+  createGradientPaletteScratch,
+  sampleDifficultyGradient,
+  type RGB,
+} from '../../core/music/DifficultyAnalyzer';
 import { saveUserPreferences } from '../../store/persistence';
 import { getInterpolatedCurrentMs, playbackRef } from '../../store/playbackRef';
 import { useAppStore } from '../../store/useAppStore';
@@ -51,75 +55,148 @@ const CAMERA_OFFSETS: Record<CameraPresetId, readonly [number, number, number]> 
   topdown: [0, 31.0, 0.8],
 };
 
-function DynamicBackdrop({ baseColor, enabled }: { baseColor: string; enabled: boolean }) {
-  const bgRef = useRef<THREE.Color | null>(null);
-  const fogRef = useRef<THREE.Fog | null>(null);
+function rgbCss(c: RGB, alpha?: number): string {
+  return alpha === undefined
+    ? `rgb(${c.r}, ${c.g}, ${c.b})`
+    : `rgba(${c.r}, ${c.g}, ${c.b}, ${alpha.toFixed(3)})`;
+}
+
+function applyDynamicBackdropStyles(
+  container: HTMLDivElement | null,
+  intensity: number,
+  phase: number,
+  palette: ReturnType<typeof createGradientPaletteScratch>,
+): ReturnType<typeof createGradientPaletteScratch> {
+  const p = sampleDifficultyGradient(intensity, palette);
+  if (!container) return p;
+
+  const angle = Math.round(128 + Math.sin(phase * 0.35) * 18);
+  const children = container.children;
+  const baseEl = children[0] as HTMLElement | undefined;
+  const orbA = children[1] as HTMLElement | undefined;
+  const orbB = children[2] as HTMLElement | undefined;
+  const orbC = children[3] as HTMLElement | undefined;
+
+  if (baseEl) {
+    baseEl.style.background = `linear-gradient(${angle}deg, ${rgbCss(p.baseStart)} 0%, ${rgbCss(p.baseEnd)} 100%)`;
+  }
+
+  const travel = 10 + intensity * 14;
+  const breath = 0.06 + intensity * 0.1;
+  const orbOpacityA = 0.36 + intensity * 0.24;
+  const orbOpacityB = 0.3 + intensity * 0.22;
+  const orbOpacityC = 0.26 + intensity * 0.2;
+
+  if (orbA) {
+    const x = Math.sin(phase * 0.72) * travel;
+    const y = Math.cos(phase * 0.54) * (travel * 0.8);
+    const s = 1 + Math.sin(phase * 1.1) * breath;
+    orbA.style.background = `radial-gradient(circle, ${rgbCss(p.orbA, orbOpacityA)} 0%, ${rgbCss(p.orbA, orbOpacityA * 0.36)} 44%, transparent 72%)`;
+    orbA.style.transform = `translate3d(${x.toFixed(1)}%, ${y.toFixed(1)}%, 0) scale(${s.toFixed(3)})`;
+  }
+
+  if (orbB) {
+    const x = Math.cos(phase * 0.61 + 1.9) * travel;
+    const y = Math.sin(phase * 0.83 + 0.8) * (travel * 0.85);
+    const s = 1 + Math.cos(phase * 1.35 + 1.1) * breath;
+    orbB.style.background = `radial-gradient(circle, ${rgbCss(p.orbB, orbOpacityB)} 0%, ${rgbCss(p.orbB, orbOpacityB * 0.34)} 45%, transparent 72%)`;
+    orbB.style.transform = `translate3d(${x.toFixed(1)}%, ${y.toFixed(1)}%, 0) scale(${s.toFixed(3)})`;
+  }
+
+  if (orbC) {
+    const x = Math.sin(phase * 0.91 + 3.7) * (travel * 0.9);
+    const y = Math.cos(phase * 0.67 + 2.4) * (travel * 0.75);
+    const s = 1 + Math.sin(phase * 1.65 + 2.2) * breath;
+    orbC.style.background = `radial-gradient(circle, ${rgbCss(p.orbC, orbOpacityC)} 0%, ${rgbCss(p.orbC, orbOpacityC * 0.32)} 44%, transparent 72%)`;
+    orbC.style.transform = `translate3d(${x.toFixed(1)}%, ${y.toFixed(1)}%, 0) scale(${s.toFixed(3)})`;
+  }
+
+  return p;
+}
+
+/**
+ * Drives the animated multi-layer aurora gradient behind the transparent 3D canvas
+ * plus a matching subtle rim light on the guitar, updating DOM styles directly in
+ * `useFrame` (zero React re-renders, zero heavy WebGL shaders).
+ */
+function DynamicBackdrop({
+  baseColor,
+  enabled,
+  backdropRef,
+}: {
+  baseColor: string;
+  enabled: boolean;
+  backdropRef: RefObject<HTMLDivElement | null>;
+}) {
+  const { gl } = useThree();
   const glowRef = useRef<THREE.PointLight | null>(null);
   const currentIntensity = useRef(0);
-  const rgbScratch = useRef({ r: 0, g: 0, b: 0 });
-  const baseColorObj = useRef(new THREE.Color(baseColor));
+  const phaseRef = useRef(0);
+  const paletteScratch = useRef(createGradientPaletteScratch());
 
   useEffect(() => {
-    baseColorObj.current.set(baseColor);
-    if (!enabled) {
+    gl.setClearAlpha(enabled ? 0 : 1);
+    if (enabled) {
+      const p = applyDynamicBackdropStyles(
+        backdropRef.current,
+        currentIntensity.current,
+        phaseRef.current,
+        paletteScratch.current,
+      );
+      if (glowRef.current) {
+        glowRef.current.color.setRGB(p.orbA.r / 255, p.orbA.g / 255, p.orbA.b / 255);
+        glowRef.current.intensity = 0.35 + currentIntensity.current * 1.15;
+      }
+    } else {
       currentIntensity.current = 0;
-      bgRef.current?.copy(baseColorObj.current);
-      fogRef.current?.color.copy(baseColorObj.current);
       if (glowRef.current) {
         glowRef.current.intensity = 0;
       }
     }
-  }, [baseColor, enabled]);
+  }, [enabled, gl, backdropRef]);
 
-  useFrame((state, delta) => {
-    const bg = bgRef.current;
-    const fog = fogRef.current;
-    if (!bg || !fog) return;
-
+  useFrame((_, delta) => {
     if (!enabled || !playbackRef.dynamicBackgroundEnabled) {
       return;
     }
 
+    const safeDelta = Math.min(0.08, delta);
     const diffs = playbackRef.measureDifficulty;
     const target =
       diffs.length > 0
         ? (diffs[Math.max(0, Math.min(diffs.length - 1, playbackRef.currentMeasure))] ?? 0)
         : 0;
 
-    // React briskly when entering intense solos, calm down smoothly afterward
-    const rate = target > currentIntensity.current ? 3.2 : 1.4;
-    const alpha = 1 - Math.exp(-Math.min(0.08, delta) * rate);
+    // Climb briskly into intense solos, settle back smoothly in calm verses
+    const rate = target > currentIntensity.current ? 3.2 : 1.35;
+    const alpha = 1 - Math.exp(-safeDelta * rate);
     currentIntensity.current = THREE.MathUtils.lerp(currentIntensity.current, target, alpha);
 
-    const intensity = currentIntensity.current;
-    const pulseSpeed = 1.0 + intensity * 3.8;
-    const pulse = 0.5 + 0.5 * Math.sin(state.clock.elapsedTime * pulseSpeed);
-    const modulated = Math.max(0, Math.min(1, intensity + (pulse - 0.5) * 0.08 * intensity));
+    // Accumulate smooth phase so motion speed accelerates organically with difficulty
+    const motionSpeed = 0.45 + currentIntensity.current * 2.15;
+    phaseRef.current += safeDelta * motionSpeed;
 
-    const rgb = sampleDifficultyBgColor(modulated, rgbScratch.current);
-    bg.setRGB(rgb.r / 255, rgb.g / 255, rgb.b / 255);
-    fog.color.copy(bg);
+    const p = applyDynamicBackdropStyles(
+      backdropRef.current,
+      currentIntensity.current,
+      phaseRef.current,
+      paletteScratch.current,
+    );
 
     if (glowRef.current) {
-      glowRef.current.intensity = 0.25 + intensity * (0.95 + pulse * 0.55);
-      if (intensity > 0.6) {
-        glowRef.current.color.set('#fb7185');
-      } else if (intensity > 0.3) {
-        glowRef.current.color.set('#a78bfa');
-      } else {
-        glowRef.current.color.set('#38bdf8');
-      }
+      glowRef.current.color.setRGB(p.orbA.r / 255, p.orbA.g / 255, p.orbA.b / 255);
+      glowRef.current.intensity = 0.35 + currentIntensity.current * 1.15;
     }
   });
 
   return (
     <>
-      <color ref={bgRef} attach="background" args={[baseColor]} />
-      <fog ref={fogRef} attach="fog" args={[baseColor, 38, 85]} />
+      {!enabled && <color attach="background" args={[baseColor]} />}
+      {!enabled && <fog attach="fog" args={[baseColor, 38, 85]} />}
       <pointLight
         ref={glowRef}
         position={[12, 16, -6]}
-        intensity={enabled ? 0.35 : 0}
+        intensity={enabled ? 0.45 : 0}
         color="#38bdf8"
         distance={55}
       />
@@ -386,6 +463,7 @@ export function FretboardScene({
   const dynamicBgEnabled = useAppStore((s) => s.dynamicBackgroundEnabled);
   const setDynamicBgEnabled = useAppStore((s) => s.setDynamicBackgroundEnabled);
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const backdropContainerRef = useRef<HTMLDivElement | null>(null);
 
   const handleToggleDynamicBg = useCallback(() => {
     const next = !useAppStore.getState().dynamicBackgroundEnabled;
@@ -583,11 +661,56 @@ export function FretboardScene({
         </div>
       ) : (
         <WebGLErrorBoundary onRetry={handleRetry3D}>
+          {dynamicBgEnabled && (
+            <div
+              ref={backdropContainerRef}
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
+            >
+              <div
+                className="absolute inset-0"
+                style={{
+                  background: 'linear-gradient(128deg, rgb(7, 17, 36) 0%, rgb(12, 32, 54) 100%)',
+                }}
+              />
+              <div
+                className="absolute -top-1/3 -left-1/4 h-[95%] w-[85%] will-change-transform"
+                style={{
+                  background:
+                    'radial-gradient(circle, rgba(14, 165, 233, 0.36) 0%, rgba(14, 165, 233, 0.13) 44%, transparent 72%)',
+                }}
+              />
+              <div
+                className="absolute -right-1/4 -bottom-1/3 h-[95%] w-[85%] will-change-transform"
+                style={{
+                  background:
+                    'radial-gradient(circle, rgba(20, 184, 166, 0.3) 0%, rgba(20, 184, 166, 0.1) 45%, transparent 72%)',
+                }}
+              />
+              <div
+                className="absolute top-[10%] left-[22%] h-[85%] w-[75%] will-change-transform"
+                style={{
+                  background:
+                    'radial-gradient(circle, rgba(79, 70, 229, 0.26) 0%, rgba(79, 70, 229, 0.08) 44%, transparent 72%)',
+                }}
+              />
+              {/* Soft studio vignette to keep strings and fret markers high-contrast */}
+              <div
+                className="absolute inset-0"
+                style={{
+                  background:
+                    'radial-gradient(ellipse at center, transparent 42%, rgba(5, 6, 10, 0.62) 100%)',
+                }}
+              />
+            </div>
+          )}
+
           <Canvas
             key={canvasKey}
+            className="relative z-[1]"
             frameloop="demand"
             dpr={1}
-            gl={{ antialias: true, powerPreference: 'low-power' }}
+            gl={{ antialias: true, alpha: true, powerPreference: 'low-power' }}
             onCreated={({ gl }) => {
               glCanvasRef.current = gl.domElement;
             }}
@@ -598,7 +721,11 @@ export function FretboardScene({
               far: 160,
             }}
           >
-            <DynamicBackdrop baseColor={preset.backdropColor} enabled={dynamicBgEnabled} />
+            <DynamicBackdrop
+              baseColor={preset.backdropColor}
+              enabled={dynamicBgEnabled}
+              backdropRef={backdropContainerRef}
+            />
 
             <ambientLight intensity={1.15} />
             <directionalLight position={[8, 26, 12]} intensity={1.8} />

@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { MeasureInfo, NoteEvent } from '../engine/types';
 import {
   analyzeTrackDifficulty,
+  createGradientPaletteScratch,
   sampleDifficultyBgColor,
+  sampleDifficultyGradient,
   scoreChordCluster,
 } from './DifficultyAnalyzer';
 
@@ -129,5 +131,12 @@ describe('DifficultyAnalyzer', () => {
     const hot = sampleDifficultyBgColor(1, { r: 0, g: 0, b: 0 });
     expect(hot.r).toBeGreaterThan(calm.r);
     expect(calm.b).toBeGreaterThan(hot.b);
+
+    const gradCalm = sampleDifficultyGradient(0, createGradientPaletteScratch());
+    const gradMid = sampleDifficultyGradient(0.5, createGradientPaletteScratch());
+    const gradHot = sampleDifficultyGradient(1, createGradientPaletteScratch());
+    expect(gradCalm.orbA.b).toBeGreaterThan(gradHot.orbA.b);
+    expect(gradHot.orbA.r).toBeGreaterThan(gradCalm.orbA.r);
+    expect(gradMid.orbA.r).toBeGreaterThan(gradCalm.orbA.r);
   });
 });
