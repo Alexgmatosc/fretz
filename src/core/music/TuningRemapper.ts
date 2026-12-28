@@ -260,6 +260,8 @@ export function remapNotesToTuning(
   const remapped: NoteEvent[] = [];
   let octaveShiftedCount = 0;
   let anchorFret = 3;
+  // Track remapped target string for active slide/H/P chains so destinations stay on the same string
+  const legatoTargetStringByOrigString = new Map<number, number>();
 
   // Process in simultaneous rhythmic clusters so chords never collide on the same string
   let idx = 0;
@@ -295,6 +297,8 @@ export function remapNotesToTuning(
       let bestFret = note.fret;
       let bestCost = Infinity;
 
+      const requiredLegatoString = legatoTargetStringByOrigString.get(note.stringIndex);
+
       for (let s = 0; s < targetStringCount; s++) {
         const fret = pitch - targetTuning[s]!;
         if (fret < 0 || fret > MAX_PLAYABLE_FRET) continue;
@@ -302,6 +306,8 @@ export function remapNotesToTuning(
         let cost = 0;
         // Strongly avoid placing two simultaneous chord notes on the same string
         if (usedStrings.has(s)) cost += 100;
+        // Keep slide / hammer-on / pull-off destination on the exact same string as its origin
+        if (requiredLegatoString !== undefined && s === requiredLegatoString) cost -= 12;
         // Prefer staying near the current hand position
         cost += Math.abs(fret - anchorFret) * 1.45;
         // Slight preference for keeping similar string register
@@ -320,6 +326,12 @@ export function remapNotesToTuning(
 
       usedStrings.add(bestString);
       if (bestFret > 0) clusterFrets.push(bestFret);
+
+      if (note.isSlide || note.isHammerOn || note.isPullOff) {
+        legatoTargetStringByOrigString.set(note.stringIndex, bestString);
+      } else {
+        legatoTargetStringByOrigString.delete(note.stringIndex);
+      }
 
       resultById.set(note.id, {
         ...note,

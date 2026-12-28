@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-28
+
+### Added
+
+- Vitest unit test suite (`npm test` / `npm run test:watch`) integrated into `.github/workflows/ci.yml`, with 17 deterministic tests covering `TuningRemapper`, `ChordResolver`, `FingerHeuristic`, `PlaybackClock`/`playbackRef`, and `FallbackSynth`.
+
+### Changed
+
+- Extracted studio orchestration (`AlphaTabBridge`, `AudioSyncEngine`, `FallbackSynth`, transport/mixer/tuning/persistence handlers) out of `src/App.tsx` into `src/hooks/useFretzStudio.ts` (shrinking `App.tsx` from ~1,115 lines to ~295 lines).
+- Split `MobileStudioShell.tsx` into focused subcomponents (`MobileHeader.tsx`, `MobileTransportBar.tsx`, `MobileSettingsSheet.tsx`).
+
+### Fixed
+
+- Preserved same-string continuity for slide, hammer-on, and pull-off destinations during tuning remapping in `TuningRemapper.ts` (caught by the new unit test suite).
+
 ## [0.4.0] - 2026-12-28
 
 ### Changed
@@ -56,7 +71,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Drag & Drop Guitar Pro file loading (`.gp`, `.gp3`, `.gp4`, `.gp5`, `.gpx`) with local SoundFont playback, multitrack mixer, and real-time 2D scrolling tablature synchronized with a 3D guitar/bass fretboard.
 - Mathematical chord analysis (`ChordResolver` in Z12 with Krumhansl-Schmuckler key estimation), Speed Trainer, IndexedDB song/loop persistence, local MP3/WAV audio sync, and thermal-friendly 30/60 FPS demand rendering.
 
-[Unreleased]: https://github.com/Alexgmatosc/fretz/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/Alexgmatosc/fretz/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/Alexgmatosc/fretz/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Alexgmatosc/fretz/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Alexgmatosc/fretz/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Alexgmatosc/fretz/compare/v0.1.0...v0.2.0
