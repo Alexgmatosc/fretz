@@ -7,6 +7,7 @@ import {
   evaluateNoteZDisplacement,
   getBridgeX,
   getFretCenterX,
+  getFretWireX,
   getStringZ,
 } from './fretboardGeometry';
 import type { InstrumentPreset } from './instrumentPresets';
@@ -134,14 +135,20 @@ export function DynamicStrings({ stringCount, preset }: DynamicStringsProps) {
         continue;
       }
 
-      // Compute active fretted point (with real physical taper + lateral bend & vibrato!)
-      const fretX = activeNote.fret > 0 ? getFretCenterX(activeNote.fret) : 0;
+      // Compute active fretted point (harmonics sit directly over the fret wire!)
+      const fretX =
+        activeNote.fret > 0
+          ? activeNote.isHarmonic
+            ? getFretWireX(activeNote.fret)
+            : getFretCenterX(activeNote.fret)
+          : 0;
       const restingFretZ = getStringZ(s, count, fretX);
       const dispZ = evaluateNoteZDisplacement(activeNote, currentMs, count, elapsed);
       const displacedZ = restingFretZ + dispZ;
 
       const timeSincePluck = Math.max(0, (currentMs - activeNote.startMs) / 1000);
-      const vibDecay = Math.exp(-timeSincePluck * 4.5);
+      const decayRate = activeNote.isPalmMute ? 12.0 : 4.5;
+      const vibDecay = Math.exp(-timeSincePluck * decayRate);
       const pluckRippleY = Math.sin(elapsed * 95 + s) * 0.008 * vibDecay;
 
       // Segment 1: Nut -> Bent Fret (keeps normal metallic finish, deflects physically!)
@@ -174,11 +181,13 @@ export function DynamicStrings({ stringCount, preset }: DynamicStringsProps) {
 
       const glowColor = activeNote.isMuted
         ? '#f43f5e'
-        : activeNote.isBend
-          ? '#f97316'
-          : activeNote.isHarmonic
-            ? '#06b6d4'
-            : '#f59e0b';
+        : activeNote.isHarmonic
+          ? '#67e8f9'
+          : activeNote.isPalmMute
+            ? '#818cf8'
+            : activeNote.isBend
+              ? '#f97316'
+              : '#f59e0b';
 
       lowerMat.color.set('#fff7ed');
       lowerMat.emissive.set(glowColor);

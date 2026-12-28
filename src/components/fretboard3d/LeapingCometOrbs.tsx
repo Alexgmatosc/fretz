@@ -3,7 +3,12 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { NoteEvent } from '../../core/engine/types';
 import { getInterpolatedCurrentMs, playbackRef } from '../../store/playbackRef';
-import { evaluateNoteZDisplacement, getFretCenterX, getStringZ } from './fretboardGeometry';
+import {
+  evaluateNoteZDisplacement,
+  getFretCenterX,
+  getFretWireX,
+  getStringZ,
+} from './fretboardGeometry';
 
 const MAX_ORBS = 4; // Up to 4 simultaneous leaping orbs (handles chords & double-stops!)
 const TRAIL_SEGMENTS = 14; // Smooth luminous tapered comet tail per orb
@@ -74,6 +79,10 @@ function findSurroundingBeats(
   return { prevBeat, nextBeat };
 }
 
+function getNoteX(note: NoteEvent): number {
+  return note.isHarmonic && note.fret > 0 ? getFretWireX(note.fret) : getFretCenterX(note.fret);
+}
+
 function sampleParabolicArc(
   ax: number,
   az: number,
@@ -81,14 +90,15 @@ function sampleParabolicArc(
   bz: number,
   t: number,
   arcHeight: number,
+  baseY: number,
   out: THREE.Vector3,
 ): void {
-  // Smooth cubic ease for natural magnetic flight
+  // Smooth cubic ease for natural magnetic flight or flush fretboard slide
   const clamped = Math.max(0, Math.min(1, t));
   const ease = clamped < 0.5 ? 2 * clamped * clamped : 1 - Math.pow(-2 * clamped + 2, 2) / 2;
   const x = ax + (bx - ax) * ease;
   const z = az + (bz - az) * ease;
-  const y = 0.14 + Math.sin(clamped * Math.PI) * arcHeight;
+  const y = baseY + Math.sin(clamped * Math.PI) * arcHeight;
   out.set(x, y, z);
 }
 
@@ -190,17 +200,30 @@ export function LeapingCometOrbs({ stringCount }: LeapingCometOrbsProps) {
         continue;
       }
 
-      const fromX = getFretCenterX(fromNote.fret);
+      const fromX = getNoteX(fromNote);
       const fromDispZ = evaluateNoteZDisplacement(fromNote, currentMs, count, elapsed);
       const fromZ = getStringZ(fromNote.stringIndex, count, fromX) + fromDispZ;
 
+      const isSlideTransition = Boolean(
+        toNote && fromNote.isSlide && fromNote.stringIndex === toNote.stringIndex,
+      );
+      const isLegatoTransition = Boolean(
+        toNote &&
+        (fromNote.isHammerOn || fromNote.isPullOff) &&
+        fromNote.stringIndex === toNote.stringIndex,
+      );
+
       // Case 2: No upcoming note left, or long hold before next note launches
       const gapMs = toNote ? Math.max(1, toNote.startMs - fromNote.startMs) : Infinity;
-      const leapDurationMs = Math.min(MAX_LEAP_WINDOW_MS, gapMs * 0.82);
+      const leapDurationMs = isSlideTransition
+        ? Math.min(Math.max(180, fromNote.durationMs * 0.88), gapMs * 0.94)
+        : isLegatoTransition
+          ? Math.min(260, gapMs * 0.78)
+          : Math.min(MAX_LEAP_WINDOW_MS, gapMs * 0.82);
       const leapStartMs = toNote ? toNote.startMs - leapDurationMs : Infinity;
 
       if (!toNote || currentMs < leapStartMs) {
-        // Rest warmly right on top of the active note (riding sideways with bends!)
+        // Rest warmly right on top of the active note (riding sideways with bends & vibrato!)
         const activeAgeMs = currentMs - fromNote.startMs;
         if (activeAgeMs > Math.max(1800, fromNote.durationMs + 500)) {
           head.visible = false;
@@ -220,8 +243,11 @@ export function LeapingCometOrbs({ stringCount }: LeapingCometOrbsProps) {
         continue;
       }
 
-      // Case 3: Active parabolic leap from `fromNote` -> `toNote`!
-      const toX = getFretCenterX(toNote.fret);
+      // Case 3: Active transition from `fromNote` -> `toNote`:
+      // - Slide: hugs the fretboard flush along the string (arcHeight = 0) like a sliding finger!
+      // - Hammer-On / Pull-Off: tight low snap arc with a longer glowing cyan legato trail ("estela")!
+      // - Standard note: graceful parabolic leap!
+      const toX = getNoteX(toNote);
       const toZ = getStringZ(toNote.stringIndex, count, toX);
       const leapT = Math.max(
         0,
@@ -229,33 +255,40 @@ export function LeapingCometOrbs({ stringCount }: LeapingCometOrbsProps) {
       );
 
       const dist = Math.hypot(toX - fromX, toZ - fromZ);
-      // Graceful arc height proportional to fret/string jump distance
-      const arcHeight = Math.min(1.65, 0.38 + dist * 0.24);
+      const arcHeight = isSlideTransition
+        ? 0
+        : isLegatoTransition
+          ? 0.14
+          : Math.min(1.55, 0.36 + dist * 0.22);
+      const baseY = isSlideTransition ? 0.118 : 0.14;
+      const trailSpan = isSlideTransition ? 0.65 : isLegatoTransition ? 0.78 : 0.42;
+      const trailColor = isLegatoTransition ? '#7dd3fc' : isSlideTransition ? '#fb923c' : '#fef08a';
 
-      sampleParabolicArc(fromX, fromZ, toX, toZ, leapT, arcHeight, scratchPos.current);
+      sampleParabolicArc(fromX, fromZ, toX, toZ, leapT, arcHeight, baseY, scratchPos.current);
       head.visible = true;
       head.position.copy(scratchPos.current);
-      head.scale.setScalar(1.05);
+      head.scale.setScalar(isSlideTransition ? 1.12 : 1.05);
 
-      // Update tapered luminous comet tail trailing behind the leaping orb
+      // Update tapered luminous comet tail trailing behind the orb
       for (let s = 0; s < TRAIL_SEGMENTS; s++) {
         const seg = trailRow[s];
         const mat = matRow[s];
         if (!seg || !mat) continue;
 
         const trailFrac = (s + 1) / (TRAIL_SEGMENTS + 1);
-        const sampleT = leapT - trailFrac * 0.42;
+        const sampleT = leapT - trailFrac * trailSpan;
         if (sampleT < 0) {
           seg.visible = false;
           continue;
         }
 
-        sampleParabolicArc(fromX, fromZ, toX, toZ, sampleT, arcHeight, scratchPos.current);
+        sampleParabolicArc(fromX, fromZ, toX, toZ, sampleT, arcHeight, baseY, scratchPos.current);
         seg.visible = true;
         seg.position.copy(scratchPos.current);
-        const taper = Math.max(0.18, 1 - trailFrac * 0.85);
+        const taper = Math.max(0.2, 1 - trailFrac * (isLegatoTransition ? 0.72 : 0.85));
         seg.scale.setScalar(taper);
-        mat.opacity = Math.max(0.04, (1 - trailFrac) * 0.72);
+        mat.color.set(trailColor);
+        mat.opacity = Math.max(0.05, (1 - trailFrac) * (isLegatoTransition ? 0.88 : 0.72));
       }
     }
   });

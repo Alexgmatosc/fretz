@@ -22,12 +22,12 @@ const TECHNIQUES = [
   {
     symbol: 'PM',
     label: 'Palm Mute',
-    colorClass: 'text-slate-300 border-slate-500/40 bg-slate-500/10',
+    colorClass: 'text-indigo-300 border-indigo-400/40 bg-indigo-500/15',
   },
   {
-    symbol: '<>',
+    symbol: '◇',
     label: 'Harmonic',
-    colorClass: 'text-cyan-300 border-cyan-400/40 bg-cyan-500/10',
+    colorClass: 'text-cyan-300 border-cyan-400/40 bg-cyan-500/15',
   },
   { symbol: 'X', label: 'Muted', colorClass: 'text-rose-300 border-rose-400/40 bg-rose-500/10' },
 ] as const;

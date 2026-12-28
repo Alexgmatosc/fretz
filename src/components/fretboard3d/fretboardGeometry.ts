@@ -113,13 +113,16 @@ export function evaluateNoteZDisplacement(
   let bendDisp = 0;
   if (note.isBend) {
     const qTones = evaluateBendQuarterTones(note, currentMs);
-    // 4 quarter-tones (full step) = ~0.36 scene units (~1.4 string spacings — clearly tactile!)
-    bendDisp = inwardDir * Math.min(0.54, (qTones / 4) * 0.36);
+    // 4 quarter-tones (full step) = ~0.44 scene units (~1.6 string spacings — clearly tactile!)
+    bendDisp = inwardDir * Math.min(0.64, (qTones / 4) * 0.44);
   }
 
   let vibratoDisp = 0;
   if (note.isVibrato && currentMs >= note.startMs && currentMs <= note.startMs + note.durationMs) {
-    vibratoDisp = Math.sin(elapsedSec * 30) * 0.055;
+    // Subtle, organic lateral vibrato oscillation that smoothly ramps in after attack
+    const ageMs = Math.max(0, currentMs - note.startMs);
+    const rampIn = Math.min(1, ageMs / 95);
+    vibratoDisp = Math.sin(elapsedSec * 36) * 0.075 * rampIn;
   }
 
   return bendDisp + vibratoDisp;

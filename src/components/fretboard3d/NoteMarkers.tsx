@@ -4,7 +4,12 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { NoteEvent } from '../../core/engine/types';
 import { getInterpolatedCurrentMs, playbackRef } from '../../store/playbackRef';
-import { evaluateNoteZDisplacement, getFretCenterX, getStringZ } from './fretboardGeometry';
+import {
+  evaluateNoteZDisplacement,
+  getFretCenterX,
+  getFretWireX,
+  getStringZ,
+} from './fretboardGeometry';
 
 const MAX_ACTIVE_POOL = 12;
 const MAX_GHOST_POOL = 16;
@@ -17,9 +22,10 @@ interface TroikaTextHandle {
 
 function getNoteColorHex(note: NoteEvent): string {
   if (note.isMuted) return '#f43f5e'; // Dead note (X)
-  if (note.isHarmonic) return '#22d3ee'; // Harmonic (<>)
+  if (note.isHarmonic) return '#67e8f9'; // Crystalline Harmonic (◇)
+  if (note.isPalmMute) return '#818cf8'; // Palm Mute (cool muted indigo)
   if (note.fret === 0) return '#e5e7eb'; // Open string
-  return '#f59e0b'; // Lesley warm golden-amber
+  return '#f59e0b'; // Warm golden-amber
 }
 
 function formatBendStep(quarterTones: number): string {
@@ -33,12 +39,12 @@ function formatBendStep(quarterTones: number): string {
 
 function getTechniqueBadge(note: NoteEvent): { text: string; color: string } {
   if (note.isBend) return { text: formatBendStep(note.bendQuarterTones), color: '#fde047' };
-  if (note.isHammerOn) return { text: 'H', color: '#38bdf8' };
-  if (note.isPullOff) return { text: 'P', color: '#38bdf8' };
+  if (note.isHammerOn) return { text: 'H', color: '#7dd3fc' };
+  if (note.isPullOff) return { text: 'P', color: '#7dd3fc' };
   if (note.isSlide) return { text: 'S', color: '#fb923c' };
   if (note.isVibrato) return { text: '~', color: '#34d399' };
-  if (note.isHarmonic) return { text: '<>', color: '#22d3ee' };
-  if (note.isPalmMute) return { text: 'PM', color: '#cbd5e1' };
+  if (note.isHarmonic) return { text: '◇', color: '#67e8f9' };
+  if (note.isPalmMute) return { text: 'PM', color: '#a5b4fc' };
   return { text: '', color: '#fef08a' };
 }
 
@@ -58,6 +64,11 @@ export function NoteMarkers({ stringCount }: NoteMarkersProps) {
   const count = Math.max(4, Math.min(8, stringCount));
 
   const activeGroupRefs = useRef<Array<THREE.Group | null>>([]);
+  const activeStandardBodyRefs = useRef<Array<THREE.Group | null>>([]);
+  const activeHarmonicBodyRefs = useRef<Array<THREE.Group | null>>([]);
+  const activeHarmonicCrystalRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const activeHarmonicRippleRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const activeHarmonicRippleMatRefs = useRef<Array<THREE.MeshBasicMaterial | null>>([]);
   const activeDiscMatRefs = useRef<Array<THREE.MeshStandardMaterial | null>>([]);
   const activeBorderMatRefs = useRef<Array<THREE.MeshBasicMaterial | null>>([]);
   const activeRipple1MeshRefs = useRef<Array<THREE.Mesh | null>>([]);
@@ -111,15 +122,38 @@ export function NoteMarkers({ stringCount }: NoteMarkersProps) {
       }
 
       group.visible = true;
-      const x = getFretCenterX(note.fret);
+      const isHarm = note.isHarmonic;
+      // Harmonics are touched directly over the metal fret wire!
+      const x = isHarm && note.fret > 0 ? getFretWireX(note.fret) : getFretCenterX(note.fret);
       const baseZ = getStringZ(note.stringIndex, count, x);
       const dispZ = evaluateNoteZDisplacement(note, currentMs, count, elapsed);
       const displacedZ = baseZ + dispZ;
 
-      group.position.set(x, 0.115, displacedZ);
+      group.position.set(x, isHarm ? 0.135 : 0.115, displacedZ);
 
       const pulse = 1 + Math.sin(elapsed * 11 + i) * 0.035;
       group.scale.set(pulse, 1, pulse);
+
+      const stdBody = activeStandardBodyRefs.current[i];
+      const harmBody = activeHarmonicBodyRefs.current[i];
+      if (stdBody) stdBody.visible = !isHarm;
+      if (harmBody) harmBody.visible = isHarm;
+
+      if (isHarm) {
+        const crystal = activeHarmonicCrystalRefs.current[i];
+        if (crystal) {
+          crystal.rotation.y = elapsed * 2.6 + i;
+          crystal.position.y = 0.18 + Math.sin(elapsed * 6 + i) * 0.03;
+        }
+        const hRipple = activeHarmonicRippleRefs.current[i];
+        const hRippleMat = activeHarmonicRippleMatRefs.current[i];
+        if (hRipple && hRippleMat) {
+          const hPhase = (elapsed * 1.6 + i * 0.3) % 1;
+          const hScale = 1.0 + hPhase * 1.65;
+          hRipple.scale.set(hScale, hScale, 1);
+          hRippleMat.opacity = Math.max(0.05, 0.85 * (1 - hPhase));
+        }
+      }
 
       const colorHex = getNoteColorHex(note);
 
@@ -155,13 +189,7 @@ export function NoteMarkers({ stringCount }: NoteMarkersProps) {
         r2Mat.opacity = Math.max(0.04, 0.55 * (1 - phase2));
       }
 
-      const label = note.isMuted
-        ? 'X'
-        : note.isHarmonic
-          ? `<${note.fret}>`
-          : note.isGhost
-            ? `(${note.fret})`
-            : String(note.fret);
+      const label = note.isMuted ? 'X' : note.isGhost ? `(${note.fret})` : String(note.fret);
       if (activeLastLabels.current[i] !== label) {
         activeLastLabels.current[i] = label;
         const textObj = activeTextRefs.current[i];
@@ -182,7 +210,7 @@ export function NoteMarkers({ stringCount }: NoteMarkersProps) {
         }
       }
 
-      // 3D Slide or Hammer-On / Pull-Off glowing ribbon between exact frets
+      // 3D Slide or Hammer-On / Pull-Off glowing trail ("estela") between exact frets
       if (connector && connectorMat) {
         const targetFret = note.isSlide
           ? note.slideTargetFret
@@ -195,10 +223,10 @@ export function NoteMarkers({ stringCount }: NoteMarkersProps) {
           const midX = (x + targetX) * 0.5;
           const span = Math.max(0.25, Math.abs(targetX - x));
           connector.visible = true;
-          connector.position.set(midX, note.isSlide ? 0.095 : 0.22, baseZ);
-          connector.scale.set(span, 1, note.isSlide ? 2.4 : 1.0);
-          connectorMat.color.set(note.isSlide ? '#fbbf24' : '#38bdf8');
-          connectorMat.opacity = note.isSlide ? 0.38 : 0.8;
+          connector.position.set(midX, note.isSlide ? 0.095 : 0.125, baseZ);
+          connector.scale.set(span, 1, note.isSlide ? 2.2 : 1.5);
+          connectorMat.color.set(note.isSlide ? '#fb923c' : '#7dd3fc');
+          connectorMat.opacity = note.isSlide ? 0.44 : 0.68;
         } else {
           connector.visible = false;
         }
@@ -233,7 +261,8 @@ export function NoteMarkers({ stringCount }: NoteMarkersProps) {
       const progress = Math.max(0, Math.min(1, 1 - timeUntilMs / windowMs));
 
       group.visible = true;
-      const x = getFretCenterX(note.fret);
+      const x =
+        note.isHarmonic && note.fret > 0 ? getFretWireX(note.fret) : getFretCenterX(note.fret);
       const z = getStringZ(note.stringIndex, count, x);
       group.position.set(x, 0.1, z);
 
@@ -242,7 +271,15 @@ export function NoteMarkers({ stringCount }: NoteMarkersProps) {
       if (ringMesh && ringMat) {
         const scale = 2.1 - progress * 1.1;
         ringMesh.scale.set(scale, scale, 1);
-        ringMat.color.set(note.isMuted ? '#f43f5e' : '#fbbf24');
+        ringMat.color.set(
+          note.isMuted
+            ? '#f43f5e'
+            : note.isHarmonic
+              ? '#67e8f9'
+              : note.isPalmMute
+                ? '#818cf8'
+                : '#fbbf24',
+        );
         ringMat.opacity = 0.12 + progress * 0.78;
       }
 
@@ -269,80 +306,160 @@ export function NoteMarkers({ stringCount }: NoteMarkersProps) {
           }}
           visible={false}
         >
-          {/* High-contrast dark outer collar so notes pop sharply on light maple fretboards */}
-          <mesh position={[0, -0.008, 0]} rotation={[-Math.PI * 0.5, 0, 0]}>
-            <circleGeometry args={[0.255, 28]} />
-            <meshBasicMaterial color="#090a0e" transparent opacity={0.94} side={THREE.DoubleSide} />
-          </mesh>
-
-          <mesh>
-            <cylinderGeometry args={[0.21, 0.21, 0.045, 28]} />
-            <meshStandardMaterial
-              ref={(el) => {
-                activeDiscMatRefs.current[i] = el;
-              }}
-              color="#f59e0b"
-              emissive="#f59e0b"
-              emissiveIntensity={1.1}
-              roughness={0.18}
-              metalness={0.08}
-            />
-          </mesh>
-
-          <mesh position={[0, 0.025, 0]} rotation={[-Math.PI * 0.5, 0, 0]}>
-            <ringGeometry args={[0.195, 0.228, 28]} />
-            <meshBasicMaterial
-              ref={(el) => {
-                activeBorderMatRefs.current[i] = el;
-              }}
-              color="#ffffff"
-              transparent
-              opacity={0.98}
-              side={THREE.DoubleSide}
-            />
-          </mesh>
-
-          {/* Concentric golden ripple 1 */}
-          <mesh
+          {/* Standard circular note body (hidden for harmonics) */}
+          <group
             ref={(el) => {
-              activeRipple1MeshRefs.current[i] = el;
+              activeStandardBodyRefs.current[i] = el;
             }}
-            position={[0, 0.005, 0]}
-            rotation={[-Math.PI * 0.5, 0, 0]}
           >
-            <ringGeometry args={[0.205, 0.245, 32]} />
-            <meshBasicMaterial
-              ref={(el) => {
-                activeRipple1MatRefs.current[i] = el;
-              }}
-              color="#f59e0b"
-              transparent
-              opacity={0.75}
-              side={THREE.DoubleSide}
-              depthWrite={false}
-            />
-          </mesh>
+            {/* High-contrast dark outer collar so notes pop sharply on light maple fretboards */}
+            <mesh position={[0, -0.008, 0]} rotation={[-Math.PI * 0.5, 0, 0]}>
+              <circleGeometry args={[0.255, 28]} />
+              <meshBasicMaterial
+                color="#090a0e"
+                transparent
+                opacity={0.94}
+                side={THREE.DoubleSide}
+              />
+            </mesh>
 
-          {/* Concentric golden ripple 2 (phase-offset) */}
-          <mesh
-            ref={(el) => {
-              activeRipple2MeshRefs.current[i] = el;
-            }}
-            position={[0, 0.004, 0]}
-            rotation={[-Math.PI * 0.5, 0, 0]}
-          >
-            <ringGeometry args={[0.205, 0.235, 32]} />
-            <meshBasicMaterial
+            <mesh>
+              <cylinderGeometry args={[0.21, 0.21, 0.045, 28]} />
+              <meshStandardMaterial
+                ref={(el) => {
+                  activeDiscMatRefs.current[i] = el;
+                }}
+                color="#f59e0b"
+                emissive="#f59e0b"
+                emissiveIntensity={1.1}
+                roughness={0.18}
+                metalness={0.08}
+              />
+            </mesh>
+
+            <mesh position={[0, 0.025, 0]} rotation={[-Math.PI * 0.5, 0, 0]}>
+              <ringGeometry args={[0.195, 0.228, 28]} />
+              <meshBasicMaterial
+                ref={(el) => {
+                  activeBorderMatRefs.current[i] = el;
+                }}
+                color="#ffffff"
+                transparent
+                opacity={0.98}
+                side={THREE.DoubleSide}
+              />
+            </mesh>
+
+            {/* Concentric golden ripple 1 */}
+            <mesh
               ref={(el) => {
-                activeRipple2MatRefs.current[i] = el;
+                activeRipple1MeshRefs.current[i] = el;
               }}
-              color="#f59e0b"
-              transparent
-              opacity={0.5}
-              side={THREE.DoubleSide}
-              depthWrite={false}
-            />
-          </mesh>
+              position={[0, 0.005, 0]}
+              rotation={[-Math.PI * 0.5, 0, 0]}
+            >
+              <ringGeometry args={[0.205, 0.245, 32]} />
+              <meshBasicMaterial
+                ref={(el) => {
+                  activeRipple1MatRefs.current[i] = el;
+                }}
+                color="#f59e0b"
+                transparent
+                opacity={0.75}
+                side={THREE.DoubleSide}
+                depthWrite={false}
+              />
+            </mesh>
+
+            {/* Concentric golden ripple 2 (phase-offset) */}
+            <mesh
+              ref={(el) => {
+                activeRipple2MeshRefs.current[i] = el;
+              }}
+              position={[0, 0.004, 0]}
+              rotation={[-Math.PI * 0.5, 0, 0]}
+            >
+              <ringGeometry args={[0.205, 0.235, 32]} />
+              <meshBasicMaterial
+                ref={(el) => {
+                  activeRipple2MatRefs.current[i] = el;
+                }}
+                color="#f59e0b"
+                transparent
+                opacity={0.5}
+                side={THREE.DoubleSide}
+                depthWrite={false}
+              />
+            </mesh>
+          </group>
+
+          {/* Crystalline Diamond body exclusively for Harmonics (◇ over the fret wire!) */}
+          <group
+            ref={(el) => {
+              activeHarmonicBodyRefs.current[i] = el;
+            }}
+            visible={false}
+          >
+            {/* Dark diamond backing for crisp contrast on any wood */}
+            <mesh position={[0, -0.005, 0]} rotation={[-Math.PI * 0.5, 0, Math.PI * 0.25]}>
+              <circleGeometry args={[0.31, 4]} />
+              <meshBasicMaterial
+                color="#06131c"
+                transparent
+                opacity={0.92}
+                side={THREE.DoubleSide}
+              />
+            </mesh>
+
+            {/* Glowing crystalline ice-cyan diamond core */}
+            <mesh position={[0, 0.008, 0]} rotation={[-Math.PI * 0.5, 0, Math.PI * 0.25]}>
+              <circleGeometry args={[0.25, 4]} />
+              <meshBasicMaterial
+                color="#67e8f9"
+                transparent
+                opacity={0.82}
+                side={THREE.DoubleSide}
+              />
+            </mesh>
+
+            {/* Bright white crystalline diamond frame */}
+            <mesh position={[0, 0.018, 0]} rotation={[-Math.PI * 0.5, 0, Math.PI * 0.25]}>
+              <ringGeometry args={[0.22, 0.275, 4]} />
+              <meshBasicMaterial color="#ecfeff" side={THREE.DoubleSide} />
+            </mesh>
+
+            {/* Expanding crystalline diamond chime ripple */}
+            <mesh
+              ref={(el) => {
+                activeHarmonicRippleRefs.current[i] = el;
+              }}
+              position={[0, 0.01, 0]}
+              rotation={[-Math.PI * 0.5, 0, Math.PI * 0.25]}
+            >
+              <ringGeometry args={[0.24, 0.285, 4]} />
+              <meshBasicMaterial
+                ref={(el) => {
+                  activeHarmonicRippleMatRefs.current[i] = el;
+                }}
+                color="#67e8f9"
+                transparent
+                opacity={0.85}
+                side={THREE.DoubleSide}
+                depthWrite={false}
+              />
+            </mesh>
+
+            {/* Floating rotating crystalline octahedron glint */}
+            <mesh
+              ref={(el) => {
+                activeHarmonicCrystalRefs.current[i] = el;
+              }}
+              position={[0, 0.18, 0]}
+            >
+              <octahedronGeometry args={[0.095, 0]} />
+              <meshBasicMaterial color="#ecfeff" transparent opacity={0.9} />
+            </mesh>
+          </group>
 
           <Text
             ref={(el) => {
