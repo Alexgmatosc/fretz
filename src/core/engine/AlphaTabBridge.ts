@@ -103,25 +103,93 @@ function resolveInstrumentLabel(track: model.Track): string {
   return `MIDI #${program}`;
 }
 
-function normalizeScore(score: model.Score): {
+function resolvePlaybackBar(bar: model.Bar): model.Bar {
+  let current = bar;
+  let safety = 0;
+  while (safety < 64) {
+    safety += 1;
+    if (current.simileMark === model.SimileMark.Simple && current.previousBar) {
+      current = current.previousBar;
+    } else if (
+      (current.simileMark === model.SimileMark.FirstOfDouble ||
+        current.simileMark === model.SimileMark.SecondOfDouble) &&
+      current.previousBar?.previousBar
+    ) {
+      current = current.previousBar.previousBar;
+    } else {
+      break;
+    }
+  }
+  return current;
+}
+
+type AlphaTabTickCache = NonNullable<AlphaTabApi['tickCache']>;
+
+function normalizeScore(
+  score: model.Score,
+  tickCache: AlphaTabTickCache | null,
+): {
   data: LoadedScoreData;
   scoreNoteById: Map<string, model.Note>;
 } {
   const tempoMap = buildTempoSegments(score.tempo, extractTempoChanges(score));
+  const useTickCache = Boolean(tickCache && tickCache.masterBars.length > 0);
+  const toMs = (tick: number): number =>
+    useTickCache && tickCache ? tickCache.tickToTime(tick) : ticksToMs(tick, tempoMap);
 
-  const measures: MeasureInfo[] = score.masterBars.map((bar, index) => {
-    const startTick = bar.start;
-    const endTick = bar.start + Math.max(1, bar.calculateDuration());
-    return {
-      index,
-      startTick,
-      endTick,
-      startMs: ticksToMs(startTick, tempoMap),
-      endMs: ticksToMs(endTick, tempoMap),
-      numerator: bar.timeSignatureNumerator > 0 ? bar.timeSignatureNumerator : 4,
-      denominator: bar.timeSignatureDenominator > 0 ? bar.timeSignatureDenominator : 4,
-    };
-  });
+  interface PlayedBarEntry {
+    occurrenceIndex: number;
+    masterBarIndex: number;
+    startTick: number;
+    endTick: number;
+    startMs: number;
+    endMs: number;
+    numerator: number;
+    denominator: number;
+  }
+
+  const playedBars: PlayedBarEntry[] =
+    useTickCache && tickCache
+      ? tickCache.masterBars.map((mbLookup, occIdx) => ({
+          occurrenceIndex: occIdx,
+          masterBarIndex: mbLookup.masterBar.index,
+          startTick: mbLookup.start,
+          endTick: mbLookup.end,
+          startMs: mbLookup.startTime,
+          endMs: mbLookup.endTime,
+          numerator:
+            mbLookup.masterBar.timeSignatureNumerator > 0
+              ? mbLookup.masterBar.timeSignatureNumerator
+              : 4,
+          denominator:
+            mbLookup.masterBar.timeSignatureDenominator > 0
+              ? mbLookup.masterBar.timeSignatureDenominator
+              : 4,
+        }))
+      : score.masterBars.map((bar, index) => {
+          const startTick = bar.start;
+          const endTick = bar.start + Math.max(1, bar.calculateDuration());
+          return {
+            occurrenceIndex: index,
+            masterBarIndex: index,
+            startTick,
+            endTick,
+            startMs: ticksToMs(startTick, tempoMap),
+            endMs: ticksToMs(endTick, tempoMap),
+            numerator: bar.timeSignatureNumerator > 0 ? bar.timeSignatureNumerator : 4,
+            denominator: bar.timeSignatureDenominator > 0 ? bar.timeSignatureDenominator : 4,
+          };
+        });
+
+  const measures: MeasureInfo[] = playedBars.map((pb) => ({
+    index: pb.occurrenceIndex,
+    startTick: pb.startTick,
+    endTick: pb.endTick,
+    startMs: pb.startMs,
+    endMs: pb.endMs,
+    numerator: pb.numerator,
+    denominator: pb.denominator,
+  }));
 
   const measureStartMs = measures.map((m) => m.startMs);
   const lastMeasure = measures[measures.length - 1];
@@ -155,15 +223,26 @@ function normalizeScore(score: model.Score): {
     const annotatedChords: ChordEvent[] = [];
 
     track.staves.forEach((staff) => {
+      // Match alphaTab MidiFileGenerator._isAudible: skip non-main/cue staves
+      if (typeof staff.role === 'number' && staff.role !== 0) {
+        return;
+      }
+
       const staffStringCount = staff.tuning?.length > 0 ? staff.tuning.length : stringCount;
 
-      staff.bars.forEach((bar, measureIndex) => {
-        const barStartTick = score.masterBars[measureIndex]?.start ?? 0;
+      playedBars.forEach((pb) => {
+        const rawBar = staff.bars[pb.masterBarIndex];
+        if (!rawBar) return;
 
-        bar.voices.forEach((voice) => {
+        // Resolve Guitar Pro simile marks (% / %%) exactly like alphaTab's MidiFileGenerator
+        const playbackBar = resolvePlaybackBar(rawBar);
+
+        playbackBar.voices.forEach((voice) => {
+          if (voice.isEmpty) return;
+
           voice.beats.forEach((beat) => {
-            const startTick = barStartTick + beat.playbackStart;
-            const startMs = ticksToMs(startTick, tempoMap);
+            const startTick = pb.startTick + beat.playbackStart;
+            const startMs = toMs(startTick);
 
             if (beat.chord && beat.chord.name) {
               const frets: (number | 'x')[] = Array.isArray(beat.chord.strings)
@@ -171,7 +250,7 @@ function normalizeScore(score: model.Score): {
                 : [];
               annotatedChords.push({
                 name: beat.chord.name,
-                measureIndex,
+                measureIndex: pb.occurrenceIndex,
                 startMs,
                 frets,
               });
@@ -181,13 +260,24 @@ function normalizeScore(score: model.Score): {
               return;
             }
 
-            const endNoteTick = startTick + Math.max(1, beat.playbackDuration);
-            const durationMs = Math.max(40, ticksToMs(endNoteTick, tempoMap) - startMs);
-
             beat.notes.forEach((note, noteIdx) => {
               if (note.isTieDestination) {
                 return;
               }
+              if (!note.isDead && note.playbackVelocity === 0) {
+                return;
+              }
+
+              // Extend note duration across tied destinations so sustained notes stay lit
+              let totalDurationTicks = Math.max(1, beat.playbackDuration);
+              let tiedCursor = note.tieDestination;
+              const tieVisited = new Set<model.Note>([note]);
+              while (tiedCursor && !tieVisited.has(tiedCursor)) {
+                tieVisited.add(tiedCursor);
+                totalDurationTicks += Math.max(0, tiedCursor.beat.playbackDuration);
+                tiedCursor = tiedCursor.tieDestination;
+              }
+              const durationMs = Math.max(40, toMs(startTick + totalDurationTicks) - startMs);
 
               const rawString = note.string > 0 ? note.string : 1;
               const stringIndex = Math.max(
@@ -222,13 +312,13 @@ function normalizeScore(score: model.Score): {
                     }))
                   : [];
 
-              const noteEventId = `${trackIndex}-${measureIndex}-${beat.id}-${note.id}-${noteIdx}`;
+              const noteEventId = `${trackIndex}-${pb.occurrenceIndex}-${beat.id}-${note.id}-${noteIdx}`;
               scoreNoteById.set(noteEventId, note);
 
               rawEvents.push({
                 id: noteEventId,
                 trackIndex,
-                measureIndex,
+                measureIndex: pb.occurrenceIndex,
                 stringIndex,
                 fret,
                 midiPitch,
@@ -309,6 +399,8 @@ export class AlphaTabBridge {
   private readonly lookAheadMs: number;
 
   private loadedData: LoadedScoreData | null = null;
+  private pendingScoreForMidi: model.Score | null = null;
+  private isInternalMidiReload = false;
   private notesOverrideByTrack: Record<number, NoteEvent[] | null> = {};
   private scoreNoteById = new Map<string, model.Note>();
   private mutatedScoreNotes = new Map<model.Note, { fret: number; octave: number }>();
@@ -341,28 +433,41 @@ export class AlphaTabBridge {
     this.bindEvents();
   }
 
+  private finalizeLoadedScore(score: model.Score, tickCache: AlphaTabTickCache | null): void {
+    const { data: normalized, scoreNoteById } = normalizeScore(score, tickCache);
+    this.loadedData = normalized;
+    this.scoreNoteById = scoreNoteById;
+    this.mutatedScoreNotes.clear();
+    this.notesOverrideByTrack = {};
+    this.currentTransposeSemitones = 0;
+    this.selectedTrackIndex = 0;
+    this.lastEmittedMeasure = -1;
+    this.lastEmittedChordKey = '';
+    this.lastTick = 0;
+    this.loopRangeTicks = null;
+
+    this.api.isLooping = false;
+    this.api.playbackRange = null;
+    this.api.playbackSpeed = 1.0;
+
+    this.callbacks.onScoreLoaded?.(normalized);
+    this.emitPositionSnapshot(0, 0, normalized.metadata.durationMs, 0);
+  }
+
   private bindEvents(): void {
     this.api.scoreLoaded.on((score) => {
       if (this.isDisposed) return;
+      // Wait for midiLoaded so api.tickCache has the exact unrolled repeats, endings, and tempo timings.
+      this.pendingScoreForMidi = score;
+    });
 
-      const { data: normalized, scoreNoteById } = normalizeScore(score);
-      this.loadedData = normalized;
-      this.scoreNoteById = scoreNoteById;
-      this.mutatedScoreNotes.clear();
-      this.notesOverrideByTrack = {};
-      this.currentTransposeSemitones = 0;
-      this.selectedTrackIndex = 0;
-      this.lastEmittedMeasure = -1;
-      this.lastEmittedChordKey = '';
-      this.lastTick = 0;
-      this.loopRangeTicks = null;
-
-      this.api.isLooping = false;
-      this.api.playbackRange = null;
-      this.api.playbackSpeed = 1.0;
-
-      this.callbacks.onScoreLoaded?.(normalized);
-      this.emitPositionSnapshot(0, 0, normalized.metadata.durationMs, 0);
+    this.api.midiLoaded.on(() => {
+      if (this.isDisposed) return;
+      if (this.pendingScoreForMidi && !this.isInternalMidiReload) {
+        const score = this.pendingScoreForMidi;
+        this.pendingScoreForMidi = null;
+        this.finalizeLoadedScore(score, this.api.tickCache);
+      }
     });
 
     this.api.soundFontLoad.on((event) => {
@@ -570,6 +675,7 @@ export class AlphaTabBridge {
 
     const unsubscribe = this.api.midiLoaded.on(() => {
       unsubscribe();
+      this.isInternalMidiReload = false;
       if (this.pendingMidiReloadUnsub === unsubscribe) {
         this.pendingMidiReloadUnsub = null;
       }
@@ -590,6 +696,7 @@ export class AlphaTabBridge {
     });
 
     this.pendingMidiReloadUnsub = unsubscribe;
+    this.isInternalMidiReload = true;
     this.api.loadMidiForScore();
   }
 
@@ -613,6 +720,7 @@ export class AlphaTabBridge {
         originalPitchById.set(orig.id, orig.midiPitch);
       }
 
+      const shiftedAlphaNotes = new Set<model.Note>();
       for (const remapped of notes) {
         const origPitch = originalPitchById.get(remapped.id);
         if (origPitch === undefined) continue;
@@ -620,7 +728,8 @@ export class AlphaTabBridge {
         if (pitchDelta === 0) continue;
 
         const alphaNote = this.scoreNoteById.get(remapped.id);
-        if (alphaNote) {
+        if (alphaNote && !shiftedAlphaNotes.has(alphaNote)) {
+          shiftedAlphaNotes.add(alphaNote);
           this.applyPitchDeltaToAlphaNote(alphaNote, pitchDelta);
           needsMidiReload = true;
         }
