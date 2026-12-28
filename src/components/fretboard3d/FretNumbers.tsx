@@ -16,9 +16,15 @@ interface FretNumbersProps {
   stringCount: number;
   tuning: number[];
   uprightRotation?: number;
+  isVerticalView?: boolean;
 }
 
-export function FretNumbers({ stringCount, tuning, uprightRotation = 0 }: FretNumbersProps) {
+export function FretNumbers({
+  stringCount,
+  tuning,
+  uprightRotation = 0,
+  isVerticalView = false,
+}: FretNumbersProps) {
   const count = Math.max(4, Math.min(8, stringCount));
   const neckWidth = useMemo(() => getNeckWidth(count), [count]);
   const stringLabels = useMemo(() => getStringLabels(tuning, count), [tuning, count]);
@@ -60,11 +66,14 @@ export function FretNumbers({ stringCount, tuning, uprightRotation = 0 }: FretNu
 
   return (
     <group>
-      {/* Fret numbers along the LEFT / low-E side (+Z) matching the Lesley reference video */}
+      {/* Fret numbers: upper-right (-Z) side on mobile/vertical (like notedropguitar),
+          left/low-E (+Z) side on landscape desktop */}
       {frets.map((fret) => {
         const x = getFretCenterX(fret);
-        const z = neckWidth * 0.5 + 0.54;
+        const sideOffset = neckWidth * 0.5 + (isVerticalView ? 0.68 : 0.54);
+        const z = isVerticalView ? -sideOffset : sideOffset;
         const isLandmark = LANDMARK_FRETS.has(fret);
+        const baseFontSize = isVerticalView ? (isLandmark ? 0.4 : 0.32) : isLandmark ? 0.28 : 0.21;
 
         return (
           <group
@@ -75,7 +84,7 @@ export function FretNumbers({ stringCount, tuning, uprightRotation = 0 }: FretNu
             position={[x, 0.03, z]}
           >
             <mesh rotation={[-Math.PI * 0.5, 0, 0]} position={[0, -0.01, 0]}>
-              <circleGeometry args={[0.32, 24]} />
+              <circleGeometry args={[isVerticalView ? 0.42 : 0.32, 24]} />
               <meshBasicMaterial
                 ref={(el) => {
                   fretGlowRefs.current[fret] = el;
@@ -92,7 +101,7 @@ export function FretNumbers({ stringCount, tuning, uprightRotation = 0 }: FretNu
                 fretTextRefs.current[fret] = el as unknown as TroikaTextLike | null;
               }}
               rotation={[-Math.PI * 0.5, 0, uprightRotation]}
-              fontSize={isLandmark ? 0.28 : 0.21}
+              fontSize={baseFontSize}
               fontWeight={isLandmark ? 700 : 500}
               color={isLandmark ? '#d4d4d8' : '#71717a'}
               anchorX="center"

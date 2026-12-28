@@ -20,7 +20,7 @@ import {
 } from './instrumentPresets';
 
 const DESKTOP_GUITAR_DIAGONAL_Y = -0.34; // ~19.5° gentle diagonal for landscape
-const PORTRAIT_GUITAR_DIAGONAL_Y = -0.84; // ~48° steeper diagonal for mobile/vertical screens
+const PORTRAIT_GUITAR_DIAGONAL_Y = -0.94; // ~54° steeper diagonal for mobile/vertical screens
 
 function localXToWorld(localX: number, diagonalY: number): { x: number; z: number } {
   return {
@@ -520,7 +520,12 @@ export function FretboardScene({
               <DynamicStrings stringCount={stringCount} preset={preset} />
               <NoteMarkers stringCount={stringCount} />
               <LeapingCometOrbs stringCount={stringCount} />
-              <FretNumbers stringCount={stringCount} tuning={tuning} uprightRotation={-diagonalY} />
+              <FretNumbers
+                stringCount={stringCount}
+                tuning={tuning}
+                uprightRotation={-diagonalY}
+                isVerticalView={isVerticalView}
+              />
             </group>
           </Canvas>
         </WebGLErrorBoundary>
