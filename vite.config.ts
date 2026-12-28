@@ -5,7 +5,7 @@ import { defineConfig } from 'vite';
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), tailwindcss(), alphaTab()],
+  plugins: [react(), tailwindcss(), alphaTab({ assetOutputDir: false })],
   build: {
     chunkSizeWarningLimit: 1800,
     rolldownOptions: {

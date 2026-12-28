@@ -9,28 +9,20 @@ export interface BuiltInSoundFont {
 
 export const BUILT_IN_SOUNDFONTS: readonly BuiltInSoundFont[] = [
   {
-    id: 'timgm6mb',
-    name: 'TimGM6mb Classic',
-    shortName: 'TimGM6mb',
-    url: '/soundfont/TimGM6mb.sf2',
-    sizeLabel: '5.7 MB (SF2)',
-    description: 'Warm, punchy classic GM bank — fast loading with distinct rock/clean character',
-  },
-  {
     id: 'generaluser-gs',
-    name: 'GeneralUser GS (Compact)',
-    shortName: 'GeneralUser Lite',
+    name: 'GeneralUser GS (Standard)',
+    shortName: 'GeneralUser',
     url: '/soundfont/default.sf3',
     sizeLabel: '4.1 MB (SF3)',
-    description: 'Compressed GM subset of GeneralUser GS for instant web loading',
+    description: 'Balanced GeneralUser GS compressed bank for crisp desktop & web playback',
   },
   {
     id: 'sonivox',
-    name: 'Sonivox GM (Minimal)',
-    shortName: 'Sonivox Light',
-    url: '/soundfont/sonivox.sf2',
-    sizeLabel: '1.3 MB (SF2)',
-    description: 'Ultra-lightweight legacy synth bank for fast A/B comparison',
+    name: 'Sonivox GM (Mobile Lite)',
+    shortName: 'Sonivox Lite',
+    url: '/soundfont/sonivox.sf3',
+    sizeLabel: '0.95 MB (SF3)',
+    description: 'Ultra-lightweight compressed GM bank ideal for fast mobile loading',
   },
 ] as const;
 

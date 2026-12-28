@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-28
+
+### Changed
+
+- Compressed `public/models/strat-red.glb` with Meshopt geometry compression and 1024px WebP textures (`8.96 MB` → `732 KB`, ~92% reduction) while preserving exact nut/fret vertex alignment.
+- Made `GlbGuitarModel` strictly lazy-loaded (removed eager `useGLTF.preload`) and avoided cloning geometries/materials on mount to prevent GPU memory growth when switching instruments.
+- Pruned redundant SoundFonts in `public/soundfont/`, keeping two compressed `.sf3` banks: `default.sf3` (`4.1 MB`, GeneralUser GS Standard) and `sonivox.sf3` (`0.95 MB`, Mobile Lite).
+- Removed legacy Bravura font formats (`.svg`, `.eot`, `.otf`, `.woff`), keeping only `Bravura.woff2` and license files, and cleaned up unused `.gitkeep` placeholders.
+
 ## [0.3.0] - 2026-12-28
 
 ### Added
@@ -47,7 +56,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Drag & Drop Guitar Pro file loading (`.gp`, `.gp3`, `.gp4`, `.gp5`, `.gpx`) with local SoundFont playback, multitrack mixer, and real-time 2D scrolling tablature synchronized with a 3D guitar/bass fretboard.
 - Mathematical chord analysis (`ChordResolver` in Z12 with Krumhansl-Schmuckler key estimation), Speed Trainer, IndexedDB song/loop persistence, local MP3/WAV audio sync, and thermal-friendly 30/60 FPS demand rendering.
 
-[Unreleased]: https://github.com/Alexgmatosc/fretz/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Alexgmatosc/fretz/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/Alexgmatosc/fretz/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Alexgmatosc/fretz/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Alexgmatosc/fretz/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Alexgmatosc/fretz/releases/tag/v0.1.0
