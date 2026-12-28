@@ -11,6 +11,7 @@ function midiToFrequency(midiPitch: number): number {
  */
 export class FallbackSynth {
   private ctx: AudioContext | null = null;
+  private compressor: DynamicsCompressorNode | null = null;
   private masterGain: GainNode | null = null;
   private enabled = false;
   private lastPlayedIds = new Set<string>();
@@ -57,15 +58,15 @@ export class FallbackSynth {
       if (!AudioCtx) return;
 
       this.ctx = new AudioCtx();
-      const compressor = this.ctx.createDynamicsCompressor();
-      compressor.threshold.value = -14;
-      compressor.knee.value = 18;
-      compressor.ratio.value = 4;
+      this.compressor = this.ctx.createDynamicsCompressor();
+      this.compressor.threshold.value = -14;
+      this.compressor.knee.value = 18;
+      this.compressor.ratio.value = 4;
 
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = 0.28;
 
-      compressor.connect(this.masterGain);
+      this.compressor.connect(this.masterGain);
       this.masterGain.connect(this.ctx.destination);
     }
 
@@ -92,7 +93,7 @@ export class FallbackSynth {
    * Safe to call on every playback position tick (deduplicates by `note.id`).
    */
   public syncActiveNotes(activeNotes: NoteEvent[], isPlaying: boolean): void {
-    if (!this.enabled || !isPlaying || !this.ctx || !this.masterGain) {
+    if (!this.enabled || !isPlaying || !this.ctx || !this.compressor) {
       if (!isPlaying) {
         this.lastPlayedIds.clear();
       }
@@ -125,7 +126,7 @@ export class FallbackSynth {
 
   private triggerMutedPluck(startTime: number): void {
     const ctx = this.ctx;
-    const out = this.masterGain;
+    const out = this.compressor;
     if (!ctx || !out) return;
 
     const bufferSize = Math.floor(ctx.sampleRate * 0.045);
@@ -161,7 +162,7 @@ export class FallbackSynth {
     isHarmonic: boolean,
   ): void {
     const ctx = this.ctx;
-    const out = this.masterGain;
+    const out = this.compressor;
     if (!ctx || !out) return;
 
     const freq = midiToFrequency(midiPitch);
@@ -211,6 +212,7 @@ export class FallbackSynth {
     if (this.ctx) {
       void this.ctx.close().catch(() => {});
       this.ctx = null;
+      this.compressor = null;
       this.masterGain = null;
     }
   }

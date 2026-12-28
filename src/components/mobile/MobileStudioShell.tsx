@@ -56,6 +56,7 @@ interface MobileStudioShellProps {
   canPlay: boolean;
   hasExternalAudio: boolean;
   fallbackSynthEnabled: boolean;
+  fallbackAutoEnabled: boolean;
   onToggleFallbackSynth: (enabled: boolean) => void;
   onOpenFile: () => void;
   onLoadDemo: () => void;
@@ -85,6 +86,7 @@ export function MobileStudioShell({
   canPlay,
   hasExternalAudio,
   fallbackSynthEnabled,
+  fallbackAutoEnabled,
   onToggleFallbackSynth,
   onOpenFile,
   onLoadDemo,
@@ -101,9 +103,11 @@ export function MobileStudioShell({
 }: MobileStudioShellProps) {
   const [sheet, setSheet] = useState<MobileSheet>('none');
   const [showLegend, setShowLegend] = useState(false);
+  const [dismissedSoundFontPrompt, setDismissedSoundFontPrompt] = useState(false);
 
   const status = useAppStore((s) => s.status);
   const errorMessage = useAppStore((s) => s.errorMessage);
+  const soundFontReady = useAppStore((s) => s.soundFontReady);
   const metadata = useAppStore((s) => s.metadata);
   const measures = useAppStore((s) => s.measures);
   const tracks = useAppStore((s) => s.tracks);
@@ -230,6 +234,32 @@ export function MobileStudioShell({
             {errorMessage}
           </div>
         )}
+
+        {fallbackAutoEnabled &&
+          fallbackSynthEnabled &&
+          soundFontReady &&
+          !dismissedSoundFontPrompt && (
+            <div className="flex shrink-0 items-center justify-between gap-2 rounded-lg border border-emerald-500/35 bg-emerald-500/12 px-2.5 py-1.5 text-[11px] text-emerald-100">
+              <button
+                type="button"
+                onClick={() => {
+                  setDismissedSoundFontPrompt(false);
+                  onToggleFallbackSynth(false);
+                }}
+                className="flex-1 text-left font-medium hover:underline"
+              >
+                SoundFont listo — cambiar
+              </button>
+              <button
+                type="button"
+                onClick={() => setDismissedSoundFontPrompt(true)}
+                aria-label="Ocultar aviso de SoundFont"
+                className="rounded p-0.5 text-emerald-200/80 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
 
         {/* TOP: Always-visible 2D Scrolling Tab */}
         <section className="relative shrink-0">
