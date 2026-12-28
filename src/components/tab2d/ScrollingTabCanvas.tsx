@@ -52,10 +52,10 @@ function formatBendLabel(quarterTones: number): string {
 }
 
 function getUnifiedNoteColor(note: NoteEvent): string {
-  if (note.isMuted) return '#f43f5e';
-  if (note.isHarmonic) return '#22d3ee';
-  if (note.fret === 0) return '#e2e8f0';
-  return '#f59e0b';
+  if (note.isMuted) return '#fb7185'; // Vibrant rose dead note (X)
+  if (note.isHarmonic) return '#38bdf8'; // Crisp sky-cyan harmonic (<>)
+  if (note.fret === 0) return '#ef4444'; // Matches 3D open-string red!
+  return '#fbbf24'; // Rich golden-amber fretted note
 }
 
 /**
@@ -191,14 +191,14 @@ export function ScrollingTabCanvas({
       }
 
       // 3. Playhead vertical guide
-      ctx.strokeStyle = isPlaying ? 'rgba(251, 191, 36, 0.85)' : 'rgba(148, 163, 184, 0.45)';
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = isPlaying ? 'rgba(253, 224, 71, 0.9)' : 'rgba(148, 163, 184, 0.5)';
+      ctx.lineWidth = isPlaying ? 2 : 1.5;
       ctx.beginPath();
       ctx.moveTo(playheadX, 12);
       ctx.lineTo(playheadX, height - 10);
       ctx.stroke();
 
-      ctx.fillStyle = isPlaying ? '#fbbf24' : '#64748b';
+      ctx.fillStyle = isPlaying ? '#fde047' : '#64748b';
       ctx.fillRect(playheadX - 3, 4, 6, 8);
       ctx.fillRect(playheadX - 3, height - 12, 6, 8);
 
@@ -364,9 +364,14 @@ export function ScrollingTabCanvas({
           ctx.restore();
         }
 
-        // Note pill / cutout
+        // Note pill / cutout with rich contrast & active glow
+        ctx.save();
         ctx.globalAlpha = alpha;
-        ctx.fillStyle = isActive ? color : '#090e1a';
+        ctx.fillStyle = isActive
+          ? color
+          : transparent
+            ? 'rgba(10, 12, 20, 0.82)'
+            : 'rgba(11, 15, 25, 0.94)';
         const displayLabel = note.isMuted
           ? 'X'
           : note.isHarmonic
@@ -374,25 +379,33 @@ export function ScrollingTabCanvas({
             : note.isGhost
               ? `(${note.fret})`
               : String(note.fret);
-        const pillW = Math.max(20, displayLabel.length * 8 + 8);
-        const pillH = 18;
+        const pillW = Math.max(21, displayLabel.length * 8 + 9);
+        const pillH = 19;
+        if (isActive) {
+          ctx.shadowColor = color;
+          ctx.shadowBlur = transparent ? 12 : 8;
+        }
         ctx.beginPath();
-        ctx.roundRect(x - pillW * 0.5, y - pillH * 0.5, pillW, pillH, 5);
+        ctx.roundRect(x - pillW * 0.5, y - pillH * 0.5, pillW, pillH, 6);
         ctx.fill();
+        ctx.shadowBlur = 0;
 
         if (!isActive) {
           ctx.strokeStyle = note.isGhost ? 'rgba(148,163,184,0.65)' : color;
-          ctx.lineWidth = 1.25;
+          ctx.lineWidth = transparent ? 1.6 : 1.35;
           ctx.stroke();
         }
 
-        ctx.fillStyle = isActive ? '#020617' : '#f8fafc';
+        ctx.fillStyle = isActive
+          ? note.fret === 0 || note.isMuted
+            ? '#ffffff'
+            : '#09090b'
+          : '#f8fafc';
         ctx.font = isActive
           ? '800 12px ui-monospace, SFMono-Regular, Menlo, monospace'
           : '700 11px ui-monospace, SFMono-Regular, Menlo, monospace';
         ctx.fillText(displayLabel, x, y + 0.5);
-
-        ctx.globalAlpha = 1;
+        ctx.restore();
       }
 
       // 6. Left tuning rail

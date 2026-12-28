@@ -17,6 +17,37 @@ export const EXPORT_DIMENSIONS: Record<ExportAspectRatio, ExportDimensions> = {
   '16:9': { width: 1920, height: 1080 },
 };
 
+export const EXPORT_INTRO_MS = 1000;
+export const EXPORT_OUTRO_MS = 1100;
+
+export type ExportAnimPhase = 'idle' | 'intro' | 'playing' | 'outro';
+
+export interface ExportAnimState {
+  phase: ExportAnimPhase;
+  progress: number; // 0..1 within current intro/outro phase
+}
+
+/**
+ * Word-wraps text cleanly to fit `maxWidth` without ever truncating with "..." or squashing glyphs.
+ */
+function wrapTextLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  const lines: string[] = [];
+  let current = words[0]!;
+  for (let i = 1; i < words.length; i++) {
+    const next = `${current} ${words[i]!}`;
+    if (ctx.measureText(next).width <= maxWidth) {
+      current = next;
+    } else {
+      lines.push(current);
+      current = words[i]!;
+    }
+  }
+  lines.push(current);
+  return lines;
+}
+
 export interface ExportBackgroundPreset {
   id: Exclude<ExportBackgroundPresetId, 'custom'>;
   label: string;
@@ -175,6 +206,8 @@ export interface CompositorOptions {
   artist: string;
   trackName: string;
   difficultyIntensity: number; // 0..1
+  /** Optional 0..1 multiplier for smooth intro/outro fades of overlays (tab & title). */
+  overlayOpacity?: number;
 }
 
 const rgbScratch = { r: 0, g: 0, b: 0 };
@@ -273,16 +306,25 @@ export function drawCompositedStudioFrame(
   // 4. Optional 2D Scrolling Tablature at the top safe zone
   const padX = isVertical ? 56 : 72;
   const topY = isVertical ? 112 : 48;
+  const overlayAlpha = Math.max(0, Math.min(1, options.overlayOpacity ?? 1));
 
-  if (options.tabStyle !== 'off' && tabCanvas && tabCanvas.width > 0 && tabCanvas.height > 0) {
+  if (
+    overlayAlpha > 0.01 &&
+    options.tabStyle !== 'off' &&
+    tabCanvas &&
+    tabCanvas.width > 0 &&
+    tabCanvas.height > 0
+  ) {
     const tabW = width - padX * 2;
     const tabH = isVertical ? 260 : 196;
 
+    ctx.save();
+    ctx.globalAlpha = overlayAlpha;
     if (options.tabStyle === 'minimal') {
       // Soft top scrim so floating transparent notes pop cleanly (social Reels/Shorts aesthetic)
       const topScrim = ctx.createLinearGradient(0, 0, 0, topY + tabH + 120);
-      topScrim.addColorStop(0, 'rgba(6, 7, 11, 0.72)');
-      topScrim.addColorStop(0.75, 'rgba(6, 7, 11, 0.28)');
+      topScrim.addColorStop(0, 'rgba(6, 7, 11, 0.78)');
+      topScrim.addColorStop(0.75, 'rgba(6, 7, 11, 0.3)');
       topScrim.addColorStop(1, 'rgba(6, 7, 11, 0)');
       ctx.fillStyle = topScrim;
       ctx.fillRect(0, 0, width, topY + tabH + 120);
@@ -294,83 +336,97 @@ export function drawCompositedStudioFrame(
       ctx.beginPath();
       ctx.roundRect(padX, topY, tabW, tabH, radius);
       ctx.clip();
-      ctx.fillStyle = 'rgba(13, 15, 20, 0.84)';
+      ctx.fillStyle = 'rgba(13, 15, 20, 0.86)';
       ctx.fillRect(padX, topY, tabW, tabH);
       ctx.drawImage(tabCanvas, padX, topY, tabW, tabH);
       ctx.restore();
 
-      ctx.save();
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.roundRect(padX, topY, tabW, tabH, radius);
       ctx.stroke();
-      ctx.restore();
     }
-  }
-
-  // 5. Bottom gradient scrim + large RRSS-ready Song Title (bottom-left) & Badge (bottom-right)
-  const bottomPad = isVertical ? 148 : 66;
-  if (options.showHeader || options.showWatermark) {
-    const scrimH = isVertical ? 460 : 280;
-    const bottomScrim = ctx.createLinearGradient(0, height - scrimH, 0, height);
-    bottomScrim.addColorStop(0, 'rgba(4, 5, 8, 0)');
-    bottomScrim.addColorStop(0.52, 'rgba(4, 5, 8, 0.56)');
-    bottomScrim.addColorStop(1, 'rgba(4, 5, 8, 0.88)');
-    ctx.fillStyle = bottomScrim;
-    ctx.fillRect(0, height - scrimH, width, scrimH);
-  }
-
-  if (options.showWatermark) {
-    ctx.save();
-    const label = 'FRETZ 3D';
-    ctx.font = `700 ${isVertical ? 22 : 18}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-    const metrics = ctx.measureText(label);
-    const pillW = metrics.width + 32;
-    const pillH = isVertical ? 44 : 36;
-    const pillX = width - padX - pillW;
-    const pillY = height - bottomPad - pillH;
-
-    ctx.fillStyle = 'rgba(12, 14, 19, 0.7)';
-    ctx.beginPath();
-    ctx.roundRect(pillX, pillY, pillW, pillH, 12);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-
-    ctx.fillStyle = 'rgba(248, 250, 252, 0.9)';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, pillX + pillW * 0.5, pillY + pillH * 0.5 + 1);
     ctx.restore();
   }
 
-  if (options.showHeader && options.title) {
-    const watermarkReserve = options.showWatermark ? (isVertical ? 210 : 180) : 0;
-    const maxTitleWidth = Math.max(260, width - padX * 2 - watermarkReserve);
-    const sub = [options.artist, options.trackName].filter(Boolean).join(' · ');
-
+  // 5. Bottom gradient scrim + large RRSS-ready Song Title (bottom-left, multi-line wrap) & Badge (bottom-right)
+  const bottomPad = isVertical ? 148 : 66;
+  if (overlayAlpha > 0.01 && (options.showHeader || options.showWatermark)) {
+    const scrimH = isVertical ? 520 : 320;
     ctx.save();
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'bottom';
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.75)';
-    ctx.shadowBlur = 18;
-    ctx.shadowOffsetY = 4;
+    ctx.globalAlpha = overlayAlpha;
+    const bottomScrim = ctx.createLinearGradient(0, height - scrimH, 0, height);
+    bottomScrim.addColorStop(0, 'rgba(4, 5, 8, 0)');
+    bottomScrim.addColorStop(0.5, 'rgba(4, 5, 8, 0.6)');
+    bottomScrim.addColorStop(1, 'rgba(4, 5, 8, 0.92)');
+    ctx.fillStyle = bottomScrim;
+    ctx.fillRect(0, height - scrimH, width, scrimH);
 
-    const baseY = height - bottomPad;
-    const subLineH = isVertical ? 38 : 30;
-    const titleY = sub ? baseY - subLineH - 8 : baseY;
+    if (options.showWatermark) {
+      ctx.save();
+      const label = 'FRETZ 3D';
+      ctx.font = `700 ${isVertical ? 22 : 18}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      const metrics = ctx.measureText(label);
+      const pillW = metrics.width + 32;
+      const pillH = isVertical ? 44 : 36;
+      const pillX = width - padX - pillW;
+      const pillY = height - bottomPad - pillH;
 
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.98)';
-    ctx.font = `800 ${isVertical ? 64 : 54}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
-    ctx.fillText(options.title, padX, titleY, maxTitleWidth);
+      ctx.fillStyle = 'rgba(12, 14, 19, 0.72)';
+      ctx.beginPath();
+      ctx.roundRect(pillX, pillY, pillW, pillH, 12);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
 
-    if (sub) {
-      ctx.shadowBlur = 10;
-      ctx.fillStyle = 'rgba(226, 232, 240, 0.86)';
-      ctx.font = `600 ${isVertical ? 30 : 25}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
-      ctx.fillText(sub, padX, baseY, maxTitleWidth);
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.92)';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, pillX + pillW * 0.5, pillY + pillH * 0.5 + 1);
+      ctx.restore();
+    }
+
+    if (options.showHeader && options.title.trim()) {
+      const watermarkReserve = options.showWatermark ? (isVertical ? 210 : 180) : 0;
+      const maxTitleWidth = Math.max(260, width - padX * 2 - watermarkReserve);
+      const sub = [options.artist.trim(), options.trackName.trim()].filter(Boolean).join(' · ');
+
+      ctx.save();
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'bottom';
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.8)';
+      ctx.shadowBlur = 18;
+      ctx.shadowOffsetY = 4;
+
+      const baseY = height - bottomPad;
+      const subFontSize = isVertical ? 30 : 25;
+      const subLineH = isVertical ? 40 : 32;
+
+      if (sub) {
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.88)';
+        ctx.font = `600 ${subFontSize}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
+        const subLines = wrapTextLines(ctx, sub, maxTitleWidth);
+        for (let i = 0; i < subLines.length; i++) {
+          const lineY = baseY - (subLines.length - 1 - i) * subLineH;
+          ctx.fillText(subLines[i]!, padX, lineY);
+        }
+        ctx.shadowBlur = 20;
+      }
+
+      const subHeight = sub ? wrapTextLines(ctx, sub, maxTitleWidth).length * subLineH + 10 : 0;
+      const titleFontSize = isVertical ? 60 : 52;
+      const titleLineH = isVertical ? 68 : 58;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.99)';
+      ctx.font = `800 ${titleFontSize}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
+      const titleLines = wrapTextLines(ctx, options.title, maxTitleWidth);
+      const titleBaseY = baseY - subHeight;
+      for (let i = 0; i < titleLines.length; i++) {
+        const lineY = titleBaseY - (titleLines.length - 1 - i) * titleLineH;
+        ctx.fillText(titleLines[i]!, padX, lineY);
+      }
+      ctx.restore();
     }
     ctx.restore();
   }

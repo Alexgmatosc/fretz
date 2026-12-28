@@ -1,7 +1,7 @@
-import { Suspense, useEffect, useRef } from 'react';
+import { Suspense, useEffect, useRef, type MutableRefObject } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import type { ExportAspectRatio } from '../../core/export/VideoExportEngine';
+import type { ExportAnimState, ExportAspectRatio } from '../../core/export/VideoExportEngine';
 import { getInterpolatedCurrentMs, playbackRef } from '../../store/playbackRef';
 import { DynamicStrings } from '../fretboard3d/DynamicStrings';
 import { FretNumbers } from '../fretboard3d/FretNumbers';
@@ -28,10 +28,14 @@ function StudioSmartCamera({
   diagonalY,
   isVertical,
   cameraZoom,
+  exportAnimRef,
+  orbGroupRef,
 }: {
   diagonalY: number;
   isVertical: boolean;
   cameraZoom: number;
+  exportAnimRef: MutableRefObject<ExportAnimState>;
+  orbGroupRef: MutableRefObject<THREE.Group | null>;
 }) {
   const { camera } = useThree();
   const currentFocusX = useRef(getFretCenterX(5));
@@ -40,55 +44,65 @@ function StudioSmartCamera({
 
   useFrame((_, delta) => {
     const safeDelta = Math.min(0.08, delta);
-    const { trackNotes, activeNotes } = playbackRef;
-    const currentMs = getInterpolatedCurrentMs();
+    const anim = exportAnimRef.current;
+    const isIntroOrOutro = anim.phase === 'intro' || anim.phase === 'outro';
 
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let count = 0;
-
-    // Open strings (fret 0) span the full neck and are always visible,
-    // so exclude them from camera framing & zoom calculations.
-    const includeFret = (fret: number) => {
-      if (fret <= 0) return;
-      const x = getFretCenterX(Math.min(22, fret));
-      if (x < minX) minX = x;
-      if (x > maxX) maxX = x;
-      count += 1;
-    };
-
-    for (let i = 0; i < activeNotes.length; i++) {
-      includeFret(activeNotes[i]!.fret);
-    }
-
-    const n = trackNotes.length;
-    if (n > 0) {
-      const windowStart = currentMs - 320;
-      const windowEnd = currentMs + 1450;
-      let low = 0;
-      let high = n;
-      while (low < high) {
-        const mid = (low + high) >> 1;
-        if ((trackNotes[mid]?.startMs ?? 0) < windowStart) low = mid + 1;
-        else high = mid;
-      }
-      for (let i = low; i < n; i++) {
-        const note = trackNotes[i]!;
-        if (note.startMs > windowEnd) break;
-        includeFret(note.fret);
-      }
+    // Hide leaping comet orbs cleanly during intro/outro so the guitar rests untouched
+    if (orbGroupRef.current) {
+      orbGroupRef.current.visible = !isIntroOrOutro;
     }
 
     let desiredLocalX = currentFocusX.current;
     let desiredZoom = 1.0;
 
-    if (count > 0) {
-      const clampedMin = Math.max(getFretCenterX(0), minX);
-      const clampedMax = Math.min(getFretCenterX(20), maxX);
-      const midX = (clampedMin + clampedMax) * 0.5;
-      const spanX = Math.max(0, clampedMax - clampedMin);
-      desiredLocalX = Math.max(getFretCenterX(2), Math.min(getFretCenterX(17), midX));
-      desiredZoom = spanX > 4.2 ? Math.min(2.15, 1.0 + (spanX - 4.2) * 0.16) : 1.0;
+    if (!isIntroOrOutro) {
+      const { trackNotes, activeNotes } = playbackRef;
+      const currentMs = getInterpolatedCurrentMs();
+
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let count = 0;
+
+      // Open strings (fret 0) span the full neck and are always visible,
+      // so exclude them from camera framing & zoom calculations.
+      const includeFret = (fret: number) => {
+        if (fret <= 0) return;
+        const x = getFretCenterX(Math.min(22, fret));
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        count += 1;
+      };
+
+      for (let i = 0; i < activeNotes.length; i++) {
+        includeFret(activeNotes[i]!.fret);
+      }
+
+      const n = trackNotes.length;
+      if (n > 0) {
+        const windowStart = currentMs - 320;
+        const windowEnd = currentMs + 1450;
+        let low = 0;
+        let high = n;
+        while (low < high) {
+          const mid = (low + high) >> 1;
+          if ((trackNotes[mid]?.startMs ?? 0) < windowStart) low = mid + 1;
+          else high = mid;
+        }
+        for (let i = low; i < n; i++) {
+          const note = trackNotes[i]!;
+          if (note.startMs > windowEnd) break;
+          includeFret(note.fret);
+        }
+      }
+
+      if (count > 0) {
+        const clampedMin = Math.max(getFretCenterX(0), minX);
+        const clampedMax = Math.min(getFretCenterX(20), maxX);
+        const midX = (clampedMin + clampedMax) * 0.5;
+        const spanX = Math.max(0, clampedMax - clampedMin);
+        desiredLocalX = Math.max(getFretCenterX(2), Math.min(getFretCenterX(17), midX));
+        desiredZoom = spanX > 4.2 ? Math.min(2.15, 1.0 + (spanX - 4.2) * 0.16) : 1.0;
+      }
     }
 
     const zoomRate = desiredZoom > currentSpanZoom.current ? 4.5 : 1.3;
@@ -103,9 +117,22 @@ function StudioSmartCamera({
       1 - Math.exp(-safeDelta * 2.2),
     );
 
+    // Smooth dedicated intro zoom-in (wide -> playing) and outro zoom-out (playing -> wide)
+    let animMultiplier = 1.0;
+    if (anim.phase === 'intro') {
+      const t = Math.max(0, Math.min(1, anim.progress));
+      const easeOut = 1 - Math.pow(1 - t, 3);
+      animMultiplier = THREE.MathUtils.lerp(1.58, 1.0, easeOut);
+    } else if (anim.phase === 'outro') {
+      const t = Math.max(0, Math.min(1, anim.progress));
+      const easeInOut = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      animMultiplier = THREE.MathUtils.lerp(1.0, 1.66, easeInOut);
+    }
+
     const worldFocus = localXToWorld(currentFocusX.current, diagonalY);
     const baseScale =
-      ((isVertical ? 1.18 : 0.96) * currentSpanZoom.current) / Math.max(0.55, cameraZoom);
+      (((isVertical ? 1.18 : 0.96) * currentSpanZoom.current) / Math.max(0.55, cameraZoom)) *
+      animMultiplier;
 
     camera.position.set(
       worldFocus.x + -0.35 * baseScale,
@@ -125,6 +152,7 @@ interface StudioFretboardStageProps {
   tuning: number[];
   instrumentModel: InstrumentModelId;
   cameraZoom: number;
+  exportAnimRef: MutableRefObject<ExportAnimState>;
   onCanvasReady: (canvas: HTMLCanvasElement | null) => void;
 }
 
@@ -139,8 +167,10 @@ export function StudioFretboardStage({
   tuning,
   instrumentModel,
   cameraZoom,
+  exportAnimRef,
   onCanvasReady,
 }: StudioFretboardStageProps) {
+  const orbGroupRef = useRef<THREE.Group | null>(null);
   const isVertical = aspectRatio === '9:16';
   const diagonalY = isVertical ? STUDIO_PORTRAIT_Y : STUDIO_LANDSCAPE_Y;
   const effectiveModelId: InstrumentModelId =
@@ -202,7 +232,13 @@ export function StudioFretboardStage({
           color="#f8fafc"
         />
 
-        <StudioSmartCamera diagonalY={diagonalY} isVertical={isVertical} cameraZoom={cameraZoom} />
+        <StudioSmartCamera
+          diagonalY={diagonalY}
+          isVertical={isVertical}
+          cameraZoom={cameraZoom}
+          exportAnimRef={exportAnimRef}
+          orbGroupRef={orbGroupRef}
+        />
 
         <group rotation={[0, diagonalY, 0]}>
           {useGlbModel ? (
@@ -217,7 +253,9 @@ export function StudioFretboardStage({
           )}
           <DynamicStrings stringCount={stringCount} preset={preset} />
           <NoteMarkers stringCount={stringCount} />
-          <LeapingCometOrbs stringCount={stringCount} />
+          <group ref={orbGroupRef}>
+            <LeapingCometOrbs stringCount={stringCount} />
+          </group>
           <FretNumbers
             stringCount={stringCount}
             tuning={tuning}

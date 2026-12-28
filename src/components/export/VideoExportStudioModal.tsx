@@ -5,8 +5,11 @@ import {
   drawCompositedStudioFrame,
   EXPORT_BACKGROUND_PRESETS,
   EXPORT_DIMENSIONS,
+  EXPORT_INTRO_MS,
+  EXPORT_OUTRO_MS,
   pickSupportedMimeType,
   resolveExportRange,
+  type ExportAnimState,
   type ExportAspectRatio,
   type ExportBackgroundPresetId,
   type ExportRangeMode,
@@ -73,12 +76,16 @@ export function VideoExportStudioModal({
   const [tabStyle, setTabStyle] = useState<ExportTabStyle>('minimal');
   const [showHeader, setShowHeader] = useState(true);
   const [showWatermark, setShowWatermark] = useState(true);
+  const [customTitle, setCustomTitle] = useState('');
+  const [customArtist, setCustomArtist] = useState('');
+  const [customTrackName, setCustomTrackName] = useState('');
 
   const [customBgUrl, setCustomBgUrl] = useState<string | null>(null);
   const customImageRef = useRef<HTMLImageElement | null>(null);
   const webglCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const tabHostRef = useRef<HTMLDivElement | null>(null);
   const bgFileInputRef = useRef<HTMLInputElement | null>(null);
+  const exportAnimRef = useRef<ExportAnimState>({ phase: 'idle', progress: 0 });
 
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
@@ -89,6 +96,9 @@ export function VideoExportStudioModal({
   const cancelExportRef = useRef<(() => void) | null>(null);
 
   const hasLoop = loopStartMeasure !== null && loopEndMeasure !== null;
+  const displayTitle = customTitle.trim() || metadata?.title || '';
+  const displayArtist = customArtist.trim() || metadata?.artist || '';
+  const displayTrackName = customTrackName.trim() || trackName;
 
   // Hydrate saved custom background image from IndexedDB when modal opens
   useEffect(() => {
@@ -236,6 +246,8 @@ export function VideoExportStudioModal({
         window.cancelAnimationFrame(rafId);
         rafId = 0;
       }
+      exportAnimRef.current.phase = 'idle';
+      exportAnimRef.current.progress = 0;
       for (const track of videoStream.getTracks()) {
         track.stop();
       }
@@ -300,18 +312,83 @@ export function VideoExportStudioModal({
       a.click();
     };
 
-    // Seek to start measure and begin playback + frame capture loop
+    // Dedicated 3-phase capture: INTRO (zoom-in, clean guitar) -> PLAYING (synced audio) -> OUTRO (zoom-out, clean guitar)
+    const exportStartPerf = performance.now();
+    let outroStartPerf = 0;
+    let phase: 'intro' | 'playing' | 'outro' = 'intro';
+
+    // Clear pressed/upcoming strings cleanly before starting intro
+    playbackRef.activeNotes = [];
+    playbackRef.upcomingNotes = [];
+    playbackRef.lastUpdatedAt = exportStartPerf;
+    exportAnimRef.current.phase = 'intro';
+    exportAnimRef.current.progress = 0;
+
     onSeekMeasure(resolvedRange.startMeasure);
     recorder.start(250);
-    if (!playbackRef.isPlaying) {
-      onPlayPause();
-    }
 
     const tabCanvas = tabHostRef.current?.querySelector('canvas') ?? null;
+    const totalExportMs = EXPORT_INTRO_MS + totalMs + EXPORT_OUTRO_MS;
 
     const captureLoop = () => {
       if (finished) return;
-      const nowMs = getInterpolatedCurrentMs();
+      const nowPerf = performance.now();
+      let overlayOpacity: number;
+      let progressMs: number;
+
+      if (phase === 'intro') {
+        // Keep strings completely idle during the intro zoom-in
+        playbackRef.activeNotes = [];
+        playbackRef.upcomingNotes = [];
+        const introElapsed = nowPerf - exportStartPerf;
+        const t = Math.max(0, Math.min(1, introElapsed / EXPORT_INTRO_MS));
+        exportAnimRef.current.phase = 'intro';
+        exportAnimRef.current.progress = t;
+        overlayOpacity = t * t * (3 - 2 * t);
+        progressMs = introElapsed;
+
+        if (introElapsed >= EXPORT_INTRO_MS) {
+          phase = 'playing';
+          exportAnimRef.current.phase = 'playing';
+          exportAnimRef.current.progress = 1;
+          if (!playbackRef.isPlaying) {
+            onPlayPause();
+          }
+        }
+      } else if (phase === 'playing') {
+        const nowMs = getInterpolatedCurrentMs();
+        progressMs = EXPORT_INTRO_MS + Math.max(0, nowMs - startMs);
+        overlayOpacity = 1;
+
+        if (nowMs >= targetEndMs - 30) {
+          phase = 'outro';
+          outroStartPerf = nowPerf;
+          if (playbackRef.isPlaying) {
+            onStop();
+          }
+          playbackRef.activeNotes = [];
+          playbackRef.upcomingNotes = [];
+          playbackRef.lastUpdatedAt = nowPerf;
+          exportAnimRef.current.phase = 'outro';
+          exportAnimRef.current.progress = 0;
+        }
+      } else {
+        // Outro zoom-out with zero pressed/glowing strings
+        playbackRef.activeNotes = [];
+        playbackRef.upcomingNotes = [];
+        const outroElapsed = nowPerf - outroStartPerf;
+        const t = Math.max(0, Math.min(1, outroElapsed / EXPORT_OUTRO_MS));
+        exportAnimRef.current.phase = 'outro';
+        exportAnimRef.current.progress = t;
+        overlayOpacity = Math.max(0, 1 - t * t);
+        progressMs = EXPORT_INTRO_MS + totalMs + outroElapsed;
+
+        if (outroElapsed >= EXPORT_OUTRO_MS) {
+          finishExport(false);
+          return;
+        }
+      }
+
       const diffs = playbackRef.measureDifficulty;
       const diffIntensity =
         diffs.length > 0
@@ -327,20 +404,15 @@ export function VideoExportStudioModal({
         tabStyle,
         showHeader,
         showWatermark,
-        title: metadata.title,
-        artist: metadata.artist,
-        trackName,
+        title: displayTitle,
+        artist: displayArtist,
+        trackName: displayTrackName,
         difficultyIntensity: diffIntensity,
+        overlayOpacity,
       });
 
-      const elapsedMs = Math.max(0, nowMs - startMs);
-      const pct = Math.min(99, Math.round((elapsedMs / totalMs) * 100));
+      const pct = Math.min(99, Math.round((progressMs / totalExportMs) * 100));
       setExportProgress(pct);
-
-      if (nowMs >= targetEndMs - 30) {
-        finishExport(false);
-        return;
-      }
 
       rafId = window.requestAnimationFrame(captureLoop);
     };
@@ -350,6 +422,9 @@ export function VideoExportStudioModal({
     aspectRatio,
     bgBlurPx,
     bgPreset,
+    displayArtist,
+    displayTitle,
+    displayTrackName,
     exportFps,
     metadata,
     onCaptureAudioStream,
@@ -360,7 +435,6 @@ export function VideoExportStudioModal({
     showHeader,
     showWatermark,
     tabStyle,
-    trackName,
     vignetteStrength,
   ]);
 
@@ -442,6 +516,7 @@ export function VideoExportStudioModal({
                 tuning={tuning}
                 instrumentModel={instrumentModel}
                 cameraZoom={cameraZoom}
+                exportAnimRef={exportAnimRef}
                 onCanvasReady={handleCanvasReady}
               />
             </div>
@@ -505,21 +580,21 @@ export function VideoExportStudioModal({
                     'linear-gradient(180deg, transparent 0%, rgba(4,5,8,0.58) 52%, rgba(4,5,8,0.9) 100%)',
                 }}
               >
-                {showHeader && metadata ? (
+                {showHeader && displayTitle ? (
                   <div className="min-w-0 flex-1">
                     <div
-                      className={`truncate font-extrabold tracking-tight text-white drop-shadow-[0_3px_12px_rgba(0,0,0,0.85)] ${
-                        isVertical ? 'text-[24px] leading-tight' : 'text-[26px] leading-tight'
+                      className={`font-extrabold tracking-tight break-words whitespace-normal text-white drop-shadow-[0_3px_12px_rgba(0,0,0,0.85)] ${
+                        isVertical ? 'text-[22px] leading-[1.12]' : 'text-[24px] leading-[1.12]'
                       }`}
                     >
-                      {metadata.title}
+                      {displayTitle}
                     </div>
                     <div
-                      className={`mt-0.5 truncate font-semibold text-slate-200/85 drop-shadow ${
-                        isVertical ? 'text-[12px]' : 'text-[13px]'
+                      className={`mt-1 font-semibold break-words whitespace-normal text-slate-200/88 drop-shadow ${
+                        isVertical ? 'text-[11.5px] leading-snug' : 'text-[12.5px] leading-snug'
                       }`}
                     >
-                      {[metadata.artist, trackName].filter(Boolean).join(' · ')}
+                      {[displayArtist, displayTrackName].filter(Boolean).join(' · ')}
                     </div>
                   </div>
                 ) : (
@@ -861,6 +936,48 @@ export function VideoExportStudioModal({
                   Fretz Badge
                 </button>
               </div>
+
+              {showHeader && (
+                <div className="space-y-2 rounded-lg border border-white/8 bg-[#111215] p-2.5">
+                  <label className="block space-y-1">
+                    <span className="text-[10px] font-medium text-neutral-400">Title</span>
+                    <input
+                      type="text"
+                      value={customTitle}
+                      disabled={isExporting}
+                      placeholder={metadata?.title ?? 'Song title'}
+                      onChange={(e) => setCustomTitle(e.target.value)}
+                      className="h-7 w-full rounded-md border border-white/10 bg-[#16181c] px-2 text-xs text-white placeholder:text-neutral-500 focus:border-[#3b82f6] focus:outline-none"
+                    />
+                  </label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <label className="block space-y-1">
+                      <span className="text-[10px] font-medium text-neutral-400">
+                        Band / Artist
+                      </span>
+                      <input
+                        type="text"
+                        value={customArtist}
+                        disabled={isExporting}
+                        placeholder={metadata?.artist ?? 'Artist'}
+                        onChange={(e) => setCustomArtist(e.target.value)}
+                        className="h-7 w-full rounded-md border border-white/10 bg-[#16181c] px-2 text-xs text-white placeholder:text-neutral-500 focus:border-[#3b82f6] focus:outline-none"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="text-[10px] font-medium text-neutral-400">Track</span>
+                      <input
+                        type="text"
+                        value={customTrackName}
+                        disabled={isExporting}
+                        placeholder={trackName || 'Guitar'}
+                        onChange={(e) => setCustomTrackName(e.target.value)}
+                        className="h-7 w-full rounded-md border border-white/10 bg-[#16181c] px-2 text-xs text-white placeholder:text-neutral-500 focus:border-[#3b82f6] focus:outline-none"
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
             </section>
 
             {exportError && (
