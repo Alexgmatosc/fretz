@@ -283,8 +283,11 @@ function measurePhraseWindowX(currentMs: number): {
   let maxX = -Infinity;
   let count = 0;
 
+  // Open strings (fret 0) span the full neck and are always visible,
+  // so exclude them from camera framing & zoom calculations.
   const includeFret = (fret: number) => {
-    const x = getFretCenterX(Math.max(0, Math.min(22, fret)));
+    if (fret <= 0) return;
+    const x = getFretCenterX(Math.min(22, fret));
     if (x < minX) minX = x;
     if (x > maxX) maxX = x;
     count += 1;
@@ -358,11 +361,13 @@ function SmartCamera({ cameraPreset, diagonalY, isVerticalView }: SmartCameraPro
             ? 1.0 + (phraseSpanX - comfortableCloseSpan) * 0.165
             : 1.0;
 
-        // Also guarantee every currently active note stays safely inside the current frame
+        // Also guarantee every currently active fretted note stays safely inside the current frame
         let maxActiveDist = 0;
         const { activeNotes } = playbackRef;
         for (let i = 0; i < activeNotes.length; i++) {
-          const ax = getFretCenterX(activeNotes[i]!.fret);
+          const note = activeNotes[i]!;
+          if (note.fret <= 0) continue;
+          const ax = getFretCenterX(note.fret);
           const d = Math.abs(ax - currentFocusX.current);
           if (d > maxActiveDist) maxActiveDist = d;
         }
@@ -381,9 +386,10 @@ function SmartCamera({ cameraPreset, diagonalY, isVerticalView }: SmartCameraPro
 
         lateralRate = fitsInCurrentView ? 0.65 : 2.1;
       } else {
-        desiredLocalX = getFretCenterX(5);
+        // Hold current fretted position smoothly during open-string-only passages or rests
+        desiredLocalX = currentFocusX.current;
         desiredZoom = 1.0;
-        lateralRate = 1.8;
+        lateralRate = 1.2;
       }
     }
 

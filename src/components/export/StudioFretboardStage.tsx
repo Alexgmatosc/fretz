@@ -47,8 +47,11 @@ function StudioSmartCamera({
     let maxX = -Infinity;
     let count = 0;
 
+    // Open strings (fret 0) span the full neck and are always visible,
+    // so exclude them from camera framing & zoom calculations.
     const includeFret = (fret: number) => {
-      const x = getFretCenterX(Math.max(0, Math.min(22, fret)));
+      if (fret <= 0) return;
+      const x = getFretCenterX(Math.min(22, fret));
       if (x < minX) minX = x;
       if (x > maxX) maxX = x;
       count += 1;
@@ -76,7 +79,7 @@ function StudioSmartCamera({
       }
     }
 
-    let desiredLocalX = getFretCenterX(5);
+    let desiredLocalX = currentFocusX.current;
     let desiredZoom = 1.0;
 
     if (count > 0) {
