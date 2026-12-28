@@ -423,6 +423,7 @@ export class AlphaTabBridge {
 
     const settings = new Settings();
     settings.core.useWorkers = true;
+    settings.core.fontDirectory = '/font/';
     settings.player.enablePlayer = true;
     settings.player.enableCursor = false;
     settings.player.enableUserInteraction = false;
@@ -523,6 +524,10 @@ export class AlphaTabBridge {
     this.api.error.on((error) => {
       if (this.isDisposed) return;
       const normalizedError = error instanceof Error ? error : new Error(String(error));
+      // Ignore offscreen sheet music font errors because Fretz renders its own 2D Canvas tab + 3D fretboard.
+      if (/music font/i.test(normalizedError.message)) {
+        return;
+      }
       this.callbacks.onError?.(normalizedError);
     });
   }
@@ -601,7 +606,39 @@ export class AlphaTabBridge {
     }
   }
 
+  private unlockMobileAudio(): void {
+    const nav = navigator as Navigator & { audioSession?: { type: string } };
+    if (nav.audioSession) {
+      try {
+        nav.audioSession.type = 'playback';
+      } catch {
+        // Ignore unsupported audioSession overrides
+      }
+    }
+
+    // Resume alphaTab's internal Web Audio output context if suspended on iOS Safari/Chrome
+    try {
+      const internalPlayer = (
+        this.api as unknown as {
+          player?: {
+            output?: {
+              _context?: AudioContext;
+              context?: AudioContext;
+            };
+          };
+        }
+      ).player;
+      const ctx = internalPlayer?.output?._context ?? internalPlayer?.output?.context;
+      if (ctx && ctx.state === 'suspended') {
+        void ctx.resume().catch(() => {});
+      }
+    } catch {
+      // Ignore if internal player shape changes
+    }
+  }
+
   public play(): void {
+    this.unlockMobileAudio();
     this.api.play();
   }
 
@@ -610,6 +647,7 @@ export class AlphaTabBridge {
   }
 
   public playPause(): void {
+    this.unlockMobileAudio();
     this.api.playPause();
   }
 

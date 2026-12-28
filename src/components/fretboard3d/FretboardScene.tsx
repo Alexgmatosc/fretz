@@ -262,6 +262,8 @@ interface FretboardSceneProps {
   onCameraPresetChange: (preset: CameraPresetId) => void;
   targetFps: 30 | 60;
   onTargetFpsChange: (fps: 30 | 60) => void;
+  /** Hides floating HUD pill rows (used in mobile layout where controls live in a bottom sheet). */
+  compactHud?: boolean;
 }
 
 export function FretboardScene({
@@ -275,6 +277,7 @@ export function FretboardScene({
   onCameraPresetChange,
   targetFps,
   onTargetFpsChange,
+  compactHud = false,
 }: FretboardSceneProps) {
   const availableModels =
     instrumentFilter === 'bass'
@@ -292,87 +295,91 @@ export function FretboardScene({
   return (
     <div className="relative h-full w-full overflow-hidden rounded-2xl border border-white/10 bg-[#141518] shadow-2xl shadow-black/50">
       {/* Top-left HUD: Track & Instrument Model Selector */}
-      <div className="absolute top-2.5 left-3 z-10 flex flex-wrap items-center gap-1.5">
-        <span className="rounded-lg border border-white/10 bg-black/60 px-2.5 py-1 text-[11px] font-medium text-neutral-200 backdrop-blur-md">
-          {trackName} · {stringCount} str
-        </span>
+      {!compactHud && (
+        <div className="absolute top-2.5 left-3 z-10 flex flex-wrap items-center gap-1.5">
+          <span className="rounded-lg border border-white/10 bg-black/60 px-2.5 py-1 text-[11px] font-medium text-neutral-200 backdrop-blur-md">
+            {trackName} · {stringCount} str
+          </span>
 
-        <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-black/60 p-0.5 backdrop-blur-md">
-          {availableModels.map((item) => {
-            const active = item.id === instrumentModel;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                aria-pressed={active}
-                onClick={() => onInstrumentModelChange(item.id)}
-                className={`rounded-md px-2.5 py-0.5 text-[11px] font-medium transition ${
-                  active
-                    ? 'bg-amber-500/25 text-amber-200 ring-1 ring-amber-400/50'
-                    : 'text-neutral-400 hover:text-neutral-100'
-                }`}
-              >
-                {item.shortLabel}
-              </button>
-            );
-          })}
+          <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-black/60 p-0.5 backdrop-blur-md">
+            {availableModels.map((item) => {
+              const active = item.id === instrumentModel;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onInstrumentModelChange(item.id)}
+                  className={`rounded-md px-2.5 py-0.5 text-[11px] font-medium transition ${
+                    active
+                      ? 'bg-amber-500/25 text-amber-200 ring-1 ring-amber-400/50'
+                      : 'text-neutral-400 hover:text-neutral-100'
+                  }`}
+                >
+                  {item.shortLabel}
+                </button>
+              );
+            })}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Top-right HUD: FPS cap + Camera Angle Presets */}
-      <div className="absolute top-2.5 right-3 z-10 flex items-center gap-1.5">
-        <div
-          className="flex items-center gap-0.5 rounded-lg border border-white/10 bg-black/60 p-0.5 font-mono text-[10px] backdrop-blur-md"
-          title="3D frame rate limit"
-        >
-          <button
-            type="button"
-            aria-pressed={targetFps === 30}
-            onClick={() => onTargetFpsChange(30)}
-            className={`rounded-md px-2 py-0.5 font-medium transition ${
-              targetFps === 30
-                ? 'bg-emerald-500/25 text-emerald-200 ring-1 ring-emerald-400/50'
-                : 'text-neutral-400 hover:text-neutral-100'
-            }`}
+      {!compactHud && (
+        <div className="absolute top-2.5 right-3 z-10 flex items-center gap-1.5">
+          <div
+            className="flex items-center gap-0.5 rounded-lg border border-white/10 bg-black/60 p-0.5 font-mono text-[10px] backdrop-blur-md"
+            title="3D frame rate limit"
           >
-            30 FPS
-          </button>
-          <button
-            type="button"
-            aria-pressed={targetFps === 60}
-            onClick={() => onTargetFpsChange(60)}
-            className={`rounded-md px-2 py-0.5 font-medium transition ${
-              targetFps === 60
-                ? 'bg-sky-500/25 text-sky-200 ring-1 ring-sky-400/50'
-                : 'text-neutral-400 hover:text-neutral-100'
-            }`}
-          >
-            60 FPS
-          </button>
-        </div>
+            <button
+              type="button"
+              aria-pressed={targetFps === 30}
+              onClick={() => onTargetFpsChange(30)}
+              className={`rounded-md px-2 py-0.5 font-medium transition ${
+                targetFps === 30
+                  ? 'bg-emerald-500/25 text-emerald-200 ring-1 ring-emerald-400/50'
+                  : 'text-neutral-400 hover:text-neutral-100'
+              }`}
+            >
+              30 FPS
+            </button>
+            <button
+              type="button"
+              aria-pressed={targetFps === 60}
+              onClick={() => onTargetFpsChange(60)}
+              className={`rounded-md px-2 py-0.5 font-medium transition ${
+                targetFps === 60
+                  ? 'bg-sky-500/25 text-sky-200 ring-1 ring-sky-400/50'
+                  : 'text-neutral-400 hover:text-neutral-100'
+              }`}
+            >
+              60 FPS
+            </button>
+          </div>
 
-        <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-black/60 p-0.5 backdrop-blur-md">
-          <Camera className="mx-1.5 h-3.5 w-3.5 text-neutral-400" aria-hidden="true" />
-          {CAMERA_PRESETS.map((cam) => {
-            const active = cam.id === cameraPreset;
-            return (
-              <button
-                key={cam.id}
-                type="button"
-                aria-pressed={active}
-                onClick={() => onCameraPresetChange(cam.id)}
-                className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
-                  active
-                    ? 'bg-[#2d8cff]/25 text-sky-200 ring-1 ring-[#2d8cff]/50'
-                    : 'text-neutral-400 hover:text-neutral-100'
-                }`}
-              >
-                {cam.label}
-              </button>
-            );
-          })}
+          <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-black/60 p-0.5 backdrop-blur-md">
+            <Camera className="mx-1.5 h-3.5 w-3.5 text-neutral-400" aria-hidden="true" />
+            {CAMERA_PRESETS.map((cam) => {
+              const active = cam.id === cameraPreset;
+              return (
+                <button
+                  key={cam.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onCameraPresetChange(cam.id)}
+                  className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
+                    active
+                      ? 'bg-[#2d8cff]/25 text-sky-200 ring-1 ring-[#2d8cff]/50'
+                      : 'text-neutral-400 hover:text-neutral-100'
+                  }`}
+                >
+                  {cam.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
-      </div>
+      )}
 
       <Canvas
         frameloop="demand"
