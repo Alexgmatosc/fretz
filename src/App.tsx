@@ -1,5 +1,15 @@
 import { useRef } from 'react';
-import { FileMusic, Guitar, Keyboard, Maximize2, Minimize2, Play, Upload, X } from 'lucide-react';
+import {
+  FileMusic,
+  Film,
+  Guitar,
+  Keyboard,
+  Maximize2,
+  Minimize2,
+  Play,
+  Upload,
+  X,
+} from 'lucide-react';
 import { ChordCard } from './components/chords/ChordCard';
 import { DiagnosticsPanel } from './components/controls/DiagnosticsPanel';
 import { FingerLegend } from './components/controls/FingerLegend';
@@ -9,6 +19,7 @@ import { ShortcutsModal } from './components/controls/ShortcutsModal';
 import { TimelineBar } from './components/controls/TimelineBar';
 import { TransportBar } from './components/controls/TransportBar';
 import { TuningDrawer } from './components/controls/TuningDrawer';
+import { VideoExportStudioModal } from './components/export/VideoExportStudioModal';
 import { FretboardScene } from './components/fretboard3d/FretboardScene';
 import { MobileStudioShell } from './components/mobile/MobileStudioShell';
 import { ScrollingTabCanvas } from './components/tab2d/ScrollingTabCanvas';
@@ -159,6 +170,18 @@ export default function App() {
                       </option>
                     ))}
                   </select>
+                )}
+
+                {studio.metadata && (
+                  <button
+                    type="button"
+                    onClick={() => studio.setExportStudioOpen(true)}
+                    title="Open Desktop Video Export Studio (9:16 / 16:9)"
+                    className="inline-flex h-7 items-center gap-1.5 rounded-md border border-[#3b82f6]/40 bg-[#3b82f6]/15 px-2.5 text-xs font-medium text-blue-100 transition hover:bg-[#3b82f6]/25"
+                  >
+                    <Film className="h-3.5 w-3.5 text-blue-300" aria-hidden="true" />
+                    <span>Export Video</span>
+                  </button>
                 )}
 
                 <button
@@ -332,6 +355,21 @@ export default function App() {
       )}
 
       <ShortcutsModal open={studio.shortcutsOpen} onClose={() => studio.setShortcutsOpen(false)} />
+
+      {!studio.isMobile && (
+        <VideoExportStudioModal
+          open={studio.exportStudioOpen}
+          onClose={() => studio.setExportStudioOpen(false)}
+          stringCount={studio.activeStringCount}
+          tuning={studio.activeTuning}
+          trackName={studio.selectedTrack?.name ?? 'Guitar'}
+          instrumentModel={studio.instrumentModel}
+          onSeekMeasure={studio.handleSeekMeasure}
+          onPlayPause={studio.handlePlayPause}
+          onStop={studio.handleStop}
+          onCaptureAudioStream={studio.handleCaptureAudioStream}
+        />
+      )}
 
       <TuningDrawer
         onTargetTuningChange={studio.handleTargetTuningChange}

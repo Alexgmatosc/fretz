@@ -886,6 +886,48 @@ export class AlphaTabBridge {
     return this.loadedData;
   }
 
+  /**
+   * Taps into alphaTab's active WebAudio output node to capture a sample-accurate
+   * multi-track MediaStream (respecting mute/solo/volume) for Video Export Studio.
+   * Calling `release()` disconnects ONLY the capture destination without disturbing playback.
+   */
+  public captureAudioStream(): { stream: MediaStream; release: () => void } | null {
+    if (this.isDisposed) return null;
+    try {
+      const player = this.api.player as unknown as {
+        output?: { _context?: AudioContext | null; _node?: AudioNode | null };
+      } | null;
+      const output = player?.output;
+      const ctx = output?._context;
+      const node = output?._node;
+      if (!ctx || !node || typeof ctx.createMediaStreamDestination !== 'function') {
+        return null;
+      }
+
+      const dest = ctx.createMediaStreamDestination();
+      node.connect(dest);
+      let released = false;
+
+      return {
+        stream: dest.stream,
+        release: () => {
+          if (released) return;
+          released = true;
+          try {
+            node.disconnect(dest);
+          } catch {
+            // Node may already have been disconnected or destroyed
+          }
+          for (const track of dest.stream.getTracks()) {
+            track.stop();
+          }
+        },
+      };
+    } catch {
+      return null;
+    }
+  }
+
   public dispose(): void {
     if (this.isDisposed) return;
     this.isDisposed = true;

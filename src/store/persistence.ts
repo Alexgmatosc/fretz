@@ -9,6 +9,7 @@ const HISTORY_INDEX_KEY = 'fretflow:songs:index:v1';
 const SONG_DATA_PREFIX = 'fretflow:songs:data:';
 const LOOPS_KEY_PREFIX = 'fretflow:loops:';
 const PREFS_KEY = 'fretflow:prefs:v1';
+const CUSTOM_EXPORT_BG_KEY = 'fretflow:export:bg:v1';
 const MAX_SAVED_SONGS = 20;
 
 export interface SavedSongSummary {
@@ -168,6 +169,31 @@ export async function saveUserPreferences(patch: Partial<UserPreferences>): Prom
   try {
     const current = await loadUserPreferences();
     await set(PREFS_KEY, { ...current, ...patch });
+  } catch {
+    // ignore
+  }
+}
+
+export async function saveCustomExportBg(dataUrl: string): Promise<void> {
+  try {
+    await set(CUSTOM_EXPORT_BG_KEY, dataUrl);
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export async function loadCustomExportBg(): Promise<string | null> {
+  try {
+    const value = await get<string>(CUSTOM_EXPORT_BG_KEY);
+    return typeof value === 'string' ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function clearCustomExportBg(): Promise<void> {
+  try {
+    await del(CUSTOM_EXPORT_BG_KEY);
   } catch {
     // ignore
   }
