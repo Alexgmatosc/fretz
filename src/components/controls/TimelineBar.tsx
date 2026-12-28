@@ -1,5 +1,4 @@
 import { useEffect, useRef } from 'react';
-import { Repeat, X } from 'lucide-react';
 import { getInterpolatedCurrentMs, playbackRef } from '../../store/playbackRef';
 import { useAppStore } from '../../store/useAppStore';
 
@@ -66,28 +65,29 @@ export function TimelineBar({ onSeekMeasure, onSetLoopRange }: TimelineBarProps)
   };
 
   return (
-    <section className="shrink-0 rounded-xl border border-slate-800 bg-slate-900/80 px-3 py-2">
-      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-        <div className="flex items-center gap-2">
-          <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-sky-300">
-            Bar {currentMeasure + 1}/{measures.length}
+    <div className="border-b border-white/8 bg-[#131519] px-3.5 py-2">
+      <div className="mb-1.5 flex items-center gap-3 text-[11px]">
+        <div className="flex shrink-0 items-center gap-2 font-mono tabular-nums">
+          <span className="text-neutral-200">
+            Bar <span className="font-semibold text-white">{currentMeasure + 1}</span>
+            <span className="text-neutral-500">/{measures.length}</span>
           </span>
-          <span ref={timeReadoutRef} className="font-mono text-slate-400">
+          <span className="text-white/15">·</span>
+          <span ref={timeReadoutRef} className="text-neutral-400">
             0:00 / 0:00
           </span>
         </div>
 
-        {/* Progress strip inline */}
-        <div className="mx-2 hidden h-1.5 flex-1 overflow-hidden rounded-full bg-slate-800 md:block">
+        {/* Clean thin scrub progress track */}
+        <div className="hidden h-1 flex-1 overflow-hidden rounded-full bg-white/8 sm:block">
           <div
             ref={progressFillRef}
-            className="h-full w-0 rounded-full bg-gradient-to-r from-amber-400 to-sky-400"
+            className="h-full w-0 rounded-full bg-[#3b82f6] transition-[width] duration-75"
           />
         </div>
 
-        {/* Loop A-B quick controls */}
-        <div className="flex items-center gap-1">
-          <Repeat className={`h-3 w-3 ${hasLoop ? 'text-violet-400' : 'text-slate-500'}`} />
+        {/* Precision A / B boundary setters */}
+        <div className="flex shrink-0 items-center gap-1 font-mono text-[10px] tabular-nums">
           <button
             type="button"
             onClick={() =>
@@ -98,7 +98,12 @@ export function TimelineBar({ onSeekMeasure, onSetLoopRange }: TimelineBarProps)
                   : Math.min(measures.length - 1, currentMeasure + 3),
               )
             }
-            className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-200 hover:border-violet-400/50"
+            title="Set clip start (A) to current bar"
+            className={`rounded px-1.5 py-0.5 transition ${
+              hasLoop
+                ? 'bg-[#3b82f6]/15 text-blue-200 ring-1 ring-[#3b82f6]/35 hover:bg-[#3b82f6]/25'
+                : 'bg-white/5 text-neutral-400 hover:bg-white/10 hover:text-neutral-200'
+            }`}
           >
             A:{loopStartMeasure !== null ? loopStartMeasure + 1 : '—'}
           </button>
@@ -112,27 +117,19 @@ export function TimelineBar({ onSeekMeasure, onSetLoopRange }: TimelineBarProps)
                 currentMeasure,
               )
             }
-            className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-200 hover:border-violet-400/50"
+            title="Set clip end (B) to current bar"
+            className={`rounded px-1.5 py-0.5 transition ${
+              hasLoop
+                ? 'bg-[#3b82f6]/15 text-blue-200 ring-1 ring-[#3b82f6]/35 hover:bg-[#3b82f6]/25'
+                : 'bg-white/5 text-neutral-400 hover:bg-white/10 hover:text-neutral-200'
+            }`}
           >
             B:{loopEndMeasure !== null ? loopEndMeasure + 1 : '—'}
           </button>
-          {hasLoop && (
-            <button
-              type="button"
-              onClick={() => onSetLoopRange(null, null)}
-              title="Clear Loop A-B"
-              className="inline-flex items-center gap-0.5 rounded bg-violet-500/20 px-1.5 py-0.5 font-mono text-[10px] text-violet-200 hover:bg-violet-500/30"
-            >
-              <span>
-                {loopStartMeasure + 1}–{loopEndMeasure + 1}
-              </span>
-              <X className="h-2.5 w-2.5" />
-            </button>
-          )}
         </div>
       </div>
 
-      {/* Clickable measures strip (horizontal scroll only inside this bar) */}
+      {/* Slim clickable measure ruler */}
       <div className="flex gap-1 overflow-x-auto pb-0.5">
         {measures.map((measure) => {
           const isCurrent = measure.index === currentMeasure;
@@ -144,12 +141,13 @@ export function TimelineBar({ onSeekMeasure, onSetLoopRange }: TimelineBarProps)
               key={measure.index}
               type="button"
               onClick={(e) => handleMeasureClick(measure.index, e.shiftKey)}
-              className={`min-w-[28px] shrink-0 rounded border px-1 py-0.5 font-mono text-[10px] transition ${
+              title="Click to jump · Shift+Click to set clip range"
+              className={`min-w-[26px] shrink-0 rounded px-1 py-0.5 font-mono text-[10px] tabular-nums transition ${
                 isCurrent
-                  ? 'border-amber-400 bg-amber-500/25 font-bold text-amber-100'
+                  ? 'bg-white font-bold text-[#111215]'
                   : inLoop
-                    ? 'border-violet-400/60 bg-violet-500/20 text-violet-200'
-                    : 'border-slate-800 bg-slate-950/70 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                    ? 'bg-[#3b82f6]/25 text-blue-200 ring-1 ring-inset ring-[#3b82f6]/50'
+                    : 'bg-white/[0.03] text-neutral-500 hover:bg-white/8 hover:text-neutral-200'
               }`}
             >
               {measure.index + 1}
@@ -157,6 +155,6 @@ export function TimelineBar({ onSeekMeasure, onSetLoopRange }: TimelineBarProps)
           );
         })}
       </div>
-    </section>
+    </div>
   );
 }

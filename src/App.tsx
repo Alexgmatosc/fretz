@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { FileMusic, FolderClock, Guitar, Maximize2, Minimize2, Upload, X } from 'lucide-react';
+import { FileMusic, Guitar, Maximize2, Minimize2, Play, Upload, X } from 'lucide-react';
 import { ChordCard } from './components/chords/ChordCard';
 import { DiagnosticsPanel } from './components/controls/DiagnosticsPanel';
 import { FingerLegend } from './components/controls/FingerLegend';
@@ -7,6 +7,7 @@ import { LibraryDrawer } from './components/controls/LibraryDrawer';
 import { MixerDrawer } from './components/controls/MixerDrawer';
 import { TimelineBar } from './components/controls/TimelineBar';
 import { TransportBar } from './components/controls/TransportBar';
+import { TuningDrawer } from './components/controls/TuningDrawer';
 import { FretboardScene } from './components/fretboard3d/FretboardScene';
 import type { CameraPresetId, InstrumentModelId } from './components/fretboard3d/instrumentPresets';
 import { ScrollingTabCanvas } from './components/tab2d/ScrollingTabCanvas';
@@ -92,9 +93,6 @@ export default function App() {
   const errorMessage = useAppStore((s) => s.errorMessage);
   const soundFontReady = useAppStore((s) => s.soundFontReady);
   const soundFontProgress = useAppStore((s) => s.soundFontProgress);
-  const activeSoundFontId = useAppStore((s) => s.activeSoundFontId);
-  const activeSoundFontLabel = useAppStore((s) => s.activeSoundFontLabel);
-  const layeredSoundFonts = useAppStore((s) => s.layeredSoundFonts);
   const metadata = useAppStore((s) => s.metadata);
   const tracks = useAppStore((s) => s.tracks);
   const selectedTrackIndex = useAppStore((s) => s.selectedTrackIndex);
@@ -659,6 +657,44 @@ export default function App() {
     [],
   );
 
+  const handleToggleLoop = useCallback(() => {
+    const state = useAppStore.getState();
+    const hasLoop = state.loopStartMeasure !== null && state.loopEndMeasure !== null;
+    if (hasLoop) {
+      bridgeRef.current?.setLoopMeasures(null, null);
+      state.setLoopRange(null, null);
+      return;
+    }
+    const maxMeasure = Math.max(0, state.measures.length - 1);
+    const start = state.lastLoopRange
+      ? Math.min(maxMeasure, state.lastLoopRange.start)
+      : state.currentMeasure;
+    const end = state.lastLoopRange
+      ? Math.min(maxMeasure, Math.max(start, state.lastLoopRange.end))
+      : Math.min(maxMeasure, state.currentMeasure + 3);
+    bridgeRef.current?.setLoopMeasures(start, end);
+    state.setLoopRange(start, end);
+  }, []);
+
+  const handleLoadDemo = useCallback(async () => {
+    const bridge = bridgeRef.current;
+    if (!bridge) return;
+    useAppStore.getState().setError(null);
+    useAppStore.getState().setFileName('fretz-techniques-showcase.gp');
+    useAppStore.getState().setStatus('loading');
+    try {
+      const res = await fetch('/demos/fretz-techniques-showcase.gp');
+      if (!res.ok) throw new Error('Demo file could not be fetched.');
+      const buffer = await res.arrayBuffer();
+      pendingFileBufferRef.current = { fileName: 'fretz-techniques-showcase.gp', buffer };
+      bridge.loadBuffer(buffer);
+      setLibraryOpen(false);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Unable to load demo file.';
+      useAppStore.getState().setError(msg);
+    }
+  }, []);
+
   const handleSpeedTrainerToggle = useCallback((enabled: boolean) => {
     const state = useAppStore.getState();
     state.updateSpeedTrainer({ enabled, completedLoops: 0 });
@@ -703,7 +739,7 @@ export default function App() {
 
   return (
     <div
-      className="flex h-dvh w-screen flex-col overflow-hidden bg-[#141518] text-neutral-100"
+      className="flex h-dvh w-screen flex-col overflow-hidden bg-[#111215] text-neutral-100"
       onDrop={handleDrop}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
@@ -745,76 +781,69 @@ export default function App() {
 
       {/* Full-screen Drag & Drop overlay */}
       {isDragging && (
-        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-xs">
-          <div className="rounded-3xl border-2 border-dashed border-amber-400 bg-amber-500/10 px-12 py-10 text-center">
-            <Upload className="mx-auto mb-3 h-10 w-10 text-amber-400" />
-            <p className="text-lg font-semibold text-white">
-              Drop a Guitar Pro, SoundFont, or MP3/WAV file
-            </p>
-            <p className="mt-1 text-xs text-amber-200">
+        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-[#111215]/88 backdrop-blur-xs">
+          <div className="rounded-2xl border border-dashed border-[#3b82f6] bg-[#16181c] px-12 py-9 text-center shadow-2xl">
+            <Upload className="mx-auto mb-3 h-8 w-8 text-[#3b82f6]" aria-hidden="true" />
+            <p className="text-base font-semibold text-white">Drop file to load</p>
+            <p className="mt-1 font-mono text-[11px] text-neutral-400">
               .gp / .gp3 / .gp4 / .gp5 / .gpx · .sf2 / .sf3 · .mp3 / .wav
             </p>
           </div>
         </div>
       )}
 
-      {/* Compact Single-Row Header (hidden in Distraction-Free Practice Mode) */}
+      {/* Sleek 44px Top Studio Bar (hidden in Fullscreen Practice Mode) */}
       {!practiceMode && (
-        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-[#18191d] px-4 py-2">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-400 ring-1 ring-amber-500/30">
-              <Guitar className="h-4 w-4" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h1 className="text-sm font-bold tracking-tight text-white">Fretz</h1>
-                <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
-                  v1.0.0
-                </span>
-                {metadata && (
-                  <span className="hidden truncate text-xs text-neutral-400 lg:inline">
-                    · {metadata.title} — {metadata.artist} ({metadata.tempo} BPM)
-                  </span>
-                )}
+        <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-white/8 bg-[#16181c] px-3.5">
+          {/* Brand + Song Title */}
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex items-center gap-2">
+              <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-white/8 text-white">
+                <Guitar className="h-3.5 w-3.5" aria-hidden="true" />
               </div>
+              <h1 className="text-sm font-semibold tracking-tight text-white">Fretz</h1>
             </div>
+
+            {metadata && (
+              <>
+                <span className="h-4 w-px bg-white/10" aria-hidden="true" />
+                <button
+                  type="button"
+                  onClick={() => setLibraryOpen(true)}
+                  className="flex min-w-0 items-baseline gap-1.5 rounded px-1.5 py-0.5 text-left transition hover:bg-white/6"
+                  title="Open song library"
+                >
+                  <span className="truncate text-xs font-medium text-neutral-100">
+                    {metadata.title}
+                  </span>
+                  {metadata.artist && (
+                    <span className="hidden truncate text-[11px] text-neutral-500 md:inline">
+                      — {metadata.artist}
+                    </span>
+                  )}
+                </button>
+              </>
+            )}
           </div>
 
+          {/* Right Controls: Track Selector · Open File · SoundFont status · Fullscreen */}
           <div className="flex shrink-0 items-center gap-2">
-            {/* Library / History / Real Audio Sync button */}
-            <button
-              type="button"
-              onClick={() => setLibraryOpen(true)}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
-                audioSyncState.enabled
-                  ? 'border-sky-400/50 bg-sky-500/15 text-sky-200'
-                  : 'border-white/12 bg-[#141518] text-neutral-200 hover:bg-white/10'
-              }`}
-              title="Song History, Saved Loops & Real MP3/WAV Sync"
-            >
-              <FolderClock className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
-              <span className="hidden sm:inline">Library</span>
-              {songHistory.length > 0 && (
-                <span className="rounded bg-white/10 px-1 font-mono text-[10px] text-neutral-300">
-                  {songHistory.length}
-                </span>
-              )}
-              {audioSyncState.enabled && (
-                <span className="rounded bg-sky-500/30 px-1 font-mono text-[9px] text-sky-100">
-                  MP3
-                </span>
-              )}
-            </button>
+            {!soundFontReady && (
+              <span className="hidden items-center gap-1.5 font-mono text-[10px] text-neutral-400 sm:inline-flex">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-400" />
+                <span>Audio {soundFontProgress}%</span>
+              </span>
+            )}
 
             {tracks.length > 0 && (
               <select
-                aria-label="Active visual track"
+                aria-label="Active track"
                 value={selectedTrackIndex}
                 onChange={(e) => handleSelectTrack(Number(e.target.value))}
-                className="max-w-[180px] truncate rounded-lg border border-white/12 bg-[#141518] px-2.5 py-1 text-xs font-medium text-neutral-100 focus:border-amber-400 focus:outline-none"
+                className="h-7 max-w-[200px] truncate rounded-md border border-white/10 bg-[#111215] px-2.5 text-xs font-medium text-neutral-100 transition focus:border-[#3b82f6] focus:outline-none"
               >
                 {tracks.map((track) => (
-                  <option key={track.index} value={track.index} className="bg-[#18191d]">
+                  <option key={track.index} value={track.index} className="bg-[#16181c]">
                     {track.name} ({track.stringCount} str)
                   </option>
                 ))}
@@ -824,66 +853,22 @@ export default function App() {
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-[#141518] px-2.5 py-1 text-xs font-medium text-neutral-200 transition hover:border-amber-500/60 hover:text-white"
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-white/10 bg-[#1d2026] px-2.5 text-xs font-medium text-neutral-100 transition hover:bg-[#262a33]"
             >
               {fileName ? (
-                <FileMusic className="h-3.5 w-3.5 text-amber-400" />
+                <FileMusic className="h-3.5 w-3.5 text-neutral-300" aria-hidden="true" />
               ) : (
-                <Upload className="h-3.5 w-3.5 text-amber-400" />
+                <Upload className="h-3.5 w-3.5 text-neutral-300" aria-hidden="true" />
               )}
-              <span>{fileName ? 'Load .gp' : 'Open .gp'}</span>
+              <span>{fileName ? 'Open' : 'Open .gp'}</span>
             </button>
 
-            <div className="hidden items-center gap-1.5 rounded-lg border border-white/10 bg-[#141518] px-2 py-1 text-[11px] sm:flex">
-              <span
-                className={`h-2 w-2 shrink-0 rounded-full ${
-                  soundFontReady ? 'bg-emerald-400' : 'animate-pulse bg-amber-400'
-                }`}
-              />
-              <select
-                aria-label="Audio SoundFont library"
-                value={activeSoundFontId}
-                onChange={(e) => {
-                  const value = e.target.value;
-                  if (value === '__upload__') {
-                    customSfInputRef.current?.click();
-                    return;
-                  }
-                  handleSelectBuiltInSoundFont(value);
-                }}
-                className="max-w-[140px] cursor-pointer truncate bg-transparent text-[11px] font-medium text-neutral-200 focus:outline-none"
-              >
-                {BUILT_IN_SOUNDFONTS.map((sf) => (
-                  <option key={sf.id} value={sf.id} className="bg-[#18191d] text-neutral-100">
-                    {sf.shortName}
-                  </option>
-                ))}
-                {activeSoundFontId === 'custom' && (
-                  <option value="custom" className="bg-[#18191d] text-amber-200">
-                    {activeSoundFontLabel}
-                  </option>
-                )}
-                <option value="__upload__" className="bg-[#18191d] text-sky-300">
-                  + Load custom .sf2 / .sf3…
-                </option>
-              </select>
-              {!soundFontReady && (
-                <span className="font-mono text-[10px] text-amber-300">{soundFontProgress}%</span>
-              )}
-              {soundFontReady && layeredSoundFonts.length > 0 && (
-                <span className="rounded bg-sky-500/20 px-1 font-mono text-[10px] text-sky-200">
-                  +{layeredSoundFonts.length}
-                </span>
-              )}
-            </div>
-
-            {/* Distraction-Free Fullscreen Practice Mode button */}
             <button
               type="button"
               onClick={handleTogglePracticeMode}
-              title="Distraction-free practice mode (F)"
+              title="Fullscreen practice mode (F)"
               aria-label="Enter practice mode"
-              className="inline-flex items-center justify-center rounded-lg border border-white/12 bg-[#141518] p-1.5 text-neutral-300 transition hover:bg-white/10 hover:text-white"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-white/8 bg-[#111215] text-neutral-400 transition hover:bg-[#1d2026] hover:text-white"
             >
               <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -891,56 +876,62 @@ export default function App() {
         </header>
       )}
 
-      {/* Floating Exit Practice Mode pill */}
+      {/* Floating Exit Practice Mode button */}
       {practiceMode && (
         <button
           type="button"
           onClick={handleTogglePracticeMode}
-          className="fixed top-3 right-3 z-40 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/75 px-3 py-1.5 text-xs font-medium text-neutral-100 shadow-lg backdrop-blur-md hover:bg-black"
+          className="fixed top-3 right-3 z-40 inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-[#16181c]/90 px-3 py-1.5 text-xs font-medium text-neutral-100 shadow-lg backdrop-blur-md hover:bg-[#1d2026]"
         >
-          <Minimize2 className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+          <Minimize2 className="h-3.5 w-3.5 text-neutral-300" aria-hidden="true" />
           <span>Exit Practice (F)</span>
         </button>
       )}
 
       {/* Single-Screen Studio Main Content (No Page Scroll) */}
-      <main className="flex min-h-0 flex-1 flex-col gap-2.5 p-3">
+      <main className="flex min-h-0 flex-1 flex-col gap-2 p-2.5">
         {errorMessage && (
-          <div className="shrink-0 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+          <div className="shrink-0 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
             {errorMessage}
           </div>
         )}
 
-        {/* Top 2D Scrolling Tablature (or compact Dropzone when empty) */}
+        {/* Top 2D Scrolling Tablature (or clean minimal loader bar when empty) */}
         {metadata ? (
           <ScrollingTabCanvas stringCount={activeStringCount} tuning={activeTuning} />
         ) : (
-          <div
-            role="button"
-            tabIndex={0}
-            onClick={() => fileInputRef.current?.click()}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                fileInputRef.current?.click();
-              }
-            }}
-            className="flex shrink-0 cursor-pointer items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-white/15 bg-[#18191d]/70 px-4 py-4 text-center transition hover:border-amber-500/60 hover:bg-[#1c1e23]"
-          >
-            <Upload className="h-5 w-5 text-amber-400" />
-            <div className="text-left">
-              <p className="text-sm font-semibold text-neutral-100">
-                Drop a Guitar Pro file anywhere, or click to open
-              </p>
-              <p className="text-[11px] text-neutral-400">
-                Supports {ACCEPTED_EXTENSIONS.join(', ')} · Press Space to Play/Pause · F for
-                Practice Mode
-              </p>
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-white/8 bg-[#16181c] px-4 py-3">
+            <div className="flex items-center gap-3">
+              <Upload className="h-4 w-4 text-neutral-400" aria-hidden="true" />
+              <div>
+                <p className="text-xs font-semibold text-white">
+                  Drop a Guitar Pro file anywhere to start
+                </p>
+                <p className="text-[11px] text-neutral-500">{ACCEPTED_EXTENSIONS.join(' · ')}</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleLoadDemo()}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-[#1d2026] px-3 text-xs font-medium text-neutral-200 transition hover:bg-[#262a33] hover:text-white"
+              >
+                <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+                <span>Load Demo</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#3b82f6] px-3 text-xs font-semibold text-white transition hover:bg-[#4f8ff7]"
+              >
+                <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Open File</span>
+              </button>
             </div>
           </div>
         )}
 
-        {/* Flexible 3D Instrument Stage */}
+        {/* Flexible 3D Instrument Stage (UNTOUCHED) */}
         <div className="relative min-h-0 flex-1">
           <FretboardScene
             stringCount={activeStringCount}
@@ -955,7 +946,7 @@ export default function App() {
             onTargetFpsChange={handleTargetFpsChange}
           />
 
-          {/* Floating Technique Legend (bottom-left) */}
+          {/* Subtle Technique Legend (bottom-left) */}
           <div className="pointer-events-none absolute bottom-3 left-3 z-10">
             <FingerLegend />
           </div>
@@ -967,24 +958,31 @@ export default function App() {
             </div>
           )}
         </div>
-
-        {/* Bottom Practice Dock: Timeline + Transport */}
-        <div className="flex shrink-0 flex-col gap-2">
-          {metadata && !practiceMode && (
-            <TimelineBar onSeekMeasure={handleSeekMeasure} onSetLoopRange={handleSetLoopRange} />
-          )}
-
-          <TransportBar
-            disabled={!canPlay}
-            onPlayPause={handlePlayPause}
-            onStop={handleStop}
-            onSpeedChange={handleSpeedChange}
-            onMetronomeToggle={handleMetronomeToggle}
-            onCountInToggle={handleCountInToggle}
-            onSpeedTrainerToggle={handleSpeedTrainerToggle}
-          />
-        </div>
       </main>
+
+      {/* Unified Bottom Songsterr / Guitar Pro Studio Console */}
+      <footer className="shrink-0 border-t border-white/8 bg-[#16181c]">
+        {metadata && !practiceMode && (
+          <TimelineBar onSeekMeasure={handleSeekMeasure} onSetLoopRange={handleSetLoopRange} />
+        )}
+
+        <TransportBar
+          disabled={!canPlay}
+          hasExternalAudio={audioSyncState.enabled}
+          onPlayPause={handlePlayPause}
+          onStop={handleStop}
+          onToggleLoop={handleToggleLoop}
+          onSpeedChange={handleSpeedChange}
+          onMetronomeToggle={handleMetronomeToggle}
+          onCountInToggle={handleCountInToggle}
+          onSpeedTrainerToggle={handleSpeedTrainerToggle}
+          onOpenLibrary={() => {
+            useAppStore.getState().setMixerOpen(false);
+            useAppStore.getState().setTuningOpen(false);
+            setLibraryOpen(true);
+          }}
+        />
+      </footer>
 
       {/* Diagnostics Overlay Modal */}
       {showDiagnostics && (
@@ -1006,7 +1004,10 @@ export default function App() {
         </div>
       )}
 
-      {/* v0.5.0 + v0.6.0 Song History, Saved Loops & Real Audio Sync Drawer */}
+      {/* Dedicated Tuning & Pitch Drawer */}
+      <TuningDrawer onTuningChange={handleTuningChange} onTransposeChange={handleTransposeChange} />
+
+      {/* Library, Saved Clips & Backing Audio Sync Drawer */}
       <LibraryDrawer
         open={libraryOpen}
         onClose={() => setLibraryOpen(false)}
@@ -1014,6 +1015,7 @@ export default function App() {
         activeSongId={activeSongId}
         savedLoops={savedLoops}
         audioSync={audioSyncState}
+        onLoadDemo={() => void handleLoadDemo()}
         onLoadSavedSong={(song) => void handleLoadSavedSong(song)}
         onDeleteSavedSong={(id) => void handleDeleteSavedSong(id)}
         onSaveCurrentLoop={(label) => void handleSaveCurrentLoop(label)}
@@ -1026,14 +1028,12 @@ export default function App() {
         onAudioVolumeChange={handleAudioVolumeChange}
       />
 
-      {/* Multitrack Mixer, SoundFont & Transpose Drawer */}
+      {/* Multitrack Mixer & SoundFont Drawer */}
       <MixerDrawer
         onSelectTrack={handleSelectTrack}
         onToggleMute={handleToggleMute}
         onToggleSolo={handleToggleSolo}
         onVolumeChange={handleVolumeChange}
-        onTransposeChange={handleTransposeChange}
-        onTuningChange={handleTuningChange}
         onSelectBuiltInSoundFont={handleSelectBuiltInSoundFont}
         onLoadCustomSoundFont={handleLoadCustomSoundFont}
         onResetSoundFontLayers={handleResetSoundFontLayers}

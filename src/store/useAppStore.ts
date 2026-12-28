@@ -39,10 +39,12 @@ interface AppState {
   octaveShiftedCount: number;
   loopStartMeasure: number | null;
   loopEndMeasure: number | null;
+  lastLoopRange: { start: number; end: number } | null;
   speedTrainer: SpeedTrainerConfig;
 
   // UI toggles
   mixerOpen: boolean;
+  tuningOpen: boolean;
   showDiagnostics: boolean;
 
   setStatus: (status: PlayerStatus) => void;
@@ -80,6 +82,7 @@ interface AppState {
   setLoopRange: (startMeasure: number | null, endMeasure: number | null) => void;
   updateSpeedTrainer: (patch: Partial<SpeedTrainerConfig>) => void;
   setMixerOpen: (open: boolean) => void;
+  setTuningOpen: (open: boolean) => void;
   setShowDiagnostics: (show: boolean) => void;
   resetScore: () => void;
 }
@@ -121,9 +124,11 @@ export const useAppStore = create<AppState>((set) => ({
   octaveShiftedCount: 0,
   loopStartMeasure: null,
   loopEndMeasure: null,
+  lastLoopRange: null,
   speedTrainer: { ...DEFAULT_SPEED_TRAINER },
 
   mixerOpen: false,
+  tuningOpen: false,
   showDiagnostics: false,
 
   setStatus: (status) => set({ status }),
@@ -158,6 +163,7 @@ export const useAppStore = create<AppState>((set) => ({
       currentChord: null,
       loopStartMeasure: null,
       loopEndMeasure: null,
+      lastLoopRange: null,
       playbackSpeed: 1.0,
       transposeSemitones: 0,
       tuningMode: 'original',
@@ -188,13 +194,20 @@ export const useAppStore = create<AppState>((set) => ({
     set((state) => ({
       loopStartMeasure,
       loopEndMeasure,
+      lastLoopRange:
+        loopStartMeasure !== null && loopEndMeasure !== null
+          ? { start: loopStartMeasure, end: loopEndMeasure }
+          : state.lastLoopRange,
       speedTrainer: { ...state.speedTrainer, completedLoops: 0 },
     })),
   updateSpeedTrainer: (patch) =>
     set((state) => ({
       speedTrainer: { ...state.speedTrainer, ...patch },
     })),
-  setMixerOpen: (mixerOpen) => set({ mixerOpen }),
+  setMixerOpen: (mixerOpen) =>
+    set((state) => ({ mixerOpen, tuningOpen: mixerOpen ? false : state.tuningOpen })),
+  setTuningOpen: (tuningOpen) =>
+    set((state) => ({ tuningOpen, mixerOpen: tuningOpen ? false : state.mixerOpen })),
   setShowDiagnostics: (showDiagnostics) => set({ showDiagnostics }),
   resetScore: () =>
     set({
@@ -210,6 +223,7 @@ export const useAppStore = create<AppState>((set) => ({
       noteCountByTrack: {},
       loopStartMeasure: null,
       loopEndMeasure: null,
+      lastLoopRange: null,
       speedTrainer: { ...DEFAULT_SPEED_TRAINER },
     }),
 }));
