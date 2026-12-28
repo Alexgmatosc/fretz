@@ -1,0 +1,49 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (pre-1.0 `0.MINOR.PATCH` while stabilizing desktop and mobile web).
+
+## [Unreleased]
+
+### Added
+
+- Auto-detected mobile studio interface (`MobileStudioShell` + `useIsMobile`) keeping both the 2D scrolling tab and 3D fretboard always visible on narrow/touch screens while leaving desktop unchanged.
+- Zero-dependency Web Audio API plucked-string fallback synthesizer (`FallbackSynth`) selectable in mobile View settings and auto-enabled on mobile if the SoundFont bank is not yet ready.
+- SemVer pre-1.0 versioning reset (`0.2.0`) and this `CHANGELOG.md`.
+
+### Fixed
+
+- iOS Safari/Chrome audio unlock (`navigator.audioSession.type = 'playback'` and `AudioContext.resume()` inside the Play tap gesture).
+- Explicit `core.fontDirectory = '/font/'` and suppression of non-fatal offscreen SMuFL music font warnings in `AlphaTabBridge`.
+
+## [0.2.0] - 2026-12-28
+
+### Added
+
+- Aligned 3D electric guitar GLB model (`strat-red.glb`) with realistic nut-to-bridge string taper, track-based instrument filtering (Bass vs. Guitar), and high-contrast note markers.
+- Unified tuning interpolation and pitch-to-fret translation (`TuningRemapper`) with automatic octave fallback (±12 st) reflected in both fretboard/tab visuals and synthesized MIDI audio.
+- Dedicated `Tuning & Pitch` studio panel separate from the multitrack `Mixer`.
+- Redesigned Guitar Pro / Songsterr-inspired studio chrome with direct `Clip` (Loop A–B) toggle, live effective BPM readout, opt-in `Chords` overlay (off by default), and streamlined `Mixer` and `Library` drawers.
+- Refined 3D technique animations: flush fretboard slides, tactile lateral bends and vibrato, cyan legato Hammer-On/Pull-Off trails, and crystalline diamond (`◇`) harmonics over fret wires.
+- Adaptive phrase-window camera zoom in/out with lateral deadzone in `FretboardScene` to keep rapid note jumps steady and always framed.
+- Built-in Guitar Pro showcase demos (`fretz-techniques-showcase.gp` and 4-track rock song `obsidian-horizon-rock.gp`).
+
+### Fixed
+
+- Unrolled repeats, alternate endings, simile marks (`%` / `%%`), and tied note durations via alphaTab `tickCache` so visuals match synthesized audio bar-for-bar.
+- Locked audio/tab/3D sync across all playback speeds (`25%`–`150%`) using `tickCache.tickToTime(event.currentTick)`.
+- Prevented `ReferenceError` on synchronous `midiLoaded` replay when remapping tunings, and ensured 2D tablature redraws immediately while paused on tuning/pitch changes.
+
+## [0.1.0] - 2026-12-28
+
+### Added
+
+- Initial Fretz 3D prototype built with Vite, React, TypeScript (strict), Tailwind CSS, Three.js / React Three Fiber, and alphaTab.
+- Drag & Drop Guitar Pro file loading (`.gp`, `.gp3`, `.gp4`, `.gp5`, `.gpx`) with local SoundFont playback, multitrack mixer, and real-time 2D scrolling tablature synchronized with a 3D guitar/bass fretboard.
+- Mathematical chord analysis (`ChordResolver` in Z12 with Krumhansl-Schmuckler key estimation), Speed Trainer, IndexedDB song/loop persistence, local MP3/WAV audio sync, and thermal-friendly 30/60 FPS demand rendering.
+
+[Unreleased]: https://github.com/Alexgmatosc/fretz/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Alexgmatosc/fretz/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/Alexgmatosc/fretz/releases/tag/v0.1.0
