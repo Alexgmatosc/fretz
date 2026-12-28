@@ -2,7 +2,7 @@ import { Suspense, useEffect, useRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Camera } from 'lucide-react';
 import * as THREE from 'three';
-import { playbackRef } from '../../store/playbackRef';
+import { getInterpolatedCurrentMs, playbackRef } from '../../store/playbackRef';
 import { DynamicStrings } from './DynamicStrings';
 import { FretNumbers } from './FretNumbers';
 import { GlbGuitarModel } from './GlbGuitarModel';
@@ -102,44 +102,139 @@ interface SmartCameraProps {
   cameraPreset: CameraPresetId;
 }
 
+/**
+ * Scans `trackNotes` in O(log N) for the local phrase window `[currentMs - 320, currentMs + 1450]`
+ * so the camera knows ahead of time when fast/wide fret jumps are happening and smoothly zooms out
+ * instead of whipping side-to-side.
+ */
+function measurePhraseWindowX(currentMs: number): {
+  minX: number;
+  maxX: number;
+  count: number;
+} {
+  const { trackNotes, activeNotes, upcomingNotes } = playbackRef;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let count = 0;
+
+  const includeFret = (fret: number) => {
+    const x = getFretCenterX(Math.max(0, Math.min(22, fret)));
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    count += 1;
+  };
+
+  // Always include every currently active note so marked notes never leave the frame
+  for (let i = 0; i < activeNotes.length; i++) {
+    includeFret(activeNotes[i]!.fret);
+  }
+
+  // Scan the phrase window around currentMs in trackNotes via binary search
+  const n = trackNotes.length;
+  if (n > 0) {
+    const windowStart = currentMs - 320;
+    const windowEnd = currentMs + 1450;
+
+    let low = 0;
+    let high = n;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if ((trackNotes[mid]?.startMs ?? 0) < windowStart) {
+        low = mid + 1;
+      } else {
+        high = mid;
+      }
+    }
+
+    for (let i = low; i < n; i++) {
+      const note = trackNotes[i]!;
+      if (note.startMs > windowEnd) break;
+      includeFret(note.fret);
+    }
+  } else {
+    for (let i = 0; i < upcomingNotes.length; i++) {
+      includeFret(upcomingNotes[i]!.fret);
+    }
+  }
+
+  return { minX, maxX, count };
+}
+
 function SmartCamera({ cameraPreset }: SmartCameraProps) {
   const { camera } = useThree();
   const currentFocusX = useRef(getFretCenterX(5));
+  const currentZoom = useRef(1.0);
   const offsetVec = useRef(new THREE.Vector3(...CAMERA_OFFSETS[cameraPreset]));
   const targetOffset = useRef(new THREE.Vector3(...CAMERA_OFFSETS[cameraPreset]));
   const lookAtVec = useRef(new THREE.Vector3());
 
   useFrame((_, delta) => {
-    let desiredLocalX: number;
+    const safeDelta = Math.min(0.08, delta);
+    let desiredLocalX = 11.0;
+    let desiredZoom = 1.0;
+    let lateralRate = 2.4;
 
     if (cameraPreset === 'focus' || cameraPreset === 'pov') {
-      const notes =
-        playbackRef.activeNotes.length > 0 ? playbackRef.activeNotes : playbackRef.upcomingNotes;
-      if (notes.length > 0) {
-        let sum = 0;
-        let frettedCount = 0;
-        for (const n of notes) {
-          if (n.fret > 0) {
-            sum += n.fret;
-            frettedCount += 1;
-          }
+      const currentMs = getInterpolatedCurrentMs();
+      const { minX, maxX, count } = measurePhraseWindowX(currentMs);
+
+      if (count > 0) {
+        const clampedMin = Math.max(getFretCenterX(0), minX);
+        const clampedMax = Math.min(getFretCenterX(20), maxX);
+        const phraseMidX = (clampedMin + clampedMax) * 0.5;
+        const phraseSpanX = Math.max(0, clampedMax - clampedMin);
+
+        // Zoom out cleanly whenever notes span a wide region or jump rapidly across frets,
+        // keeping the exact same camera angle and minimizing horizontal camera travel.
+        const comfortableCloseSpan = cameraPreset === 'pov' ? 3.2 : 4.2;
+        const spanZoom =
+          phraseSpanX > comfortableCloseSpan
+            ? 1.0 + (phraseSpanX - comfortableCloseSpan) * 0.165
+            : 1.0;
+
+        // Also guarantee every currently active note stays safely inside the current frame
+        let maxActiveDist = 0;
+        const { activeNotes } = playbackRef;
+        for (let i = 0; i < activeNotes.length; i++) {
+          const ax = getFretCenterX(activeNotes[i]!.fret);
+          const d = Math.abs(ax - currentFocusX.current);
+          if (d > maxActiveDist) maxActiveDist = d;
         }
-        const avgFret = frettedCount > 0 ? sum / frettedCount : 3;
-        desiredLocalX = getFretCenterX(Math.max(2, Math.min(18, avgFret)));
+        const safeHalfAt1x = cameraPreset === 'pov' ? 2.1 : 2.9;
+        const containmentZoom = maxActiveDist > safeHalfAt1x ? maxActiveDist / safeHalfAt1x : 1.0;
+
+        desiredZoom = Math.max(1.0, Math.min(2.35, Math.max(spanZoom, containmentZoom)));
+        desiredLocalX = Math.max(getFretCenterX(2), Math.min(getFretCenterX(17), phraseMidX));
+
+        // Deadzone: if the entire phrase already fits inside the current frame, drift very gently
+        // so fast passages look rock-steady instead of whipping left and right.
+        const currentSafeHalf = safeHalfAt1x * currentZoom.current * 0.92;
+        const fitsInCurrentView =
+          clampedMin >= currentFocusX.current - currentSafeHalf &&
+          clampedMax <= currentFocusX.current + currentSafeHalf;
+
+        lateralRate = fitsInCurrentView ? 0.65 : 2.1;
       } else {
         desiredLocalX = getFretCenterX(5);
+        desiredZoom = 1.0;
+        lateralRate = 1.8;
       }
-    } else {
-      desiredLocalX = 11.0;
     }
 
-    const safeDelta = Math.min(0.08, delta);
-    const slideAlpha = 1 - Math.exp(-safeDelta * 3.0);
+    // Asymmetric zoom damping: zoom OUT responsively to anticipate wide jumps,
+    // zoom IN calmly once the passage settles into a tight position (zero pumping!).
+    const zoomRate = desiredZoom > currentZoom.current ? 4.8 : 1.15;
+    const zoomAlpha = 1 - Math.exp(-safeDelta * zoomRate);
+    currentZoom.current = THREE.MathUtils.lerp(currentZoom.current, desiredZoom, zoomAlpha);
+
+    const slideAlpha = 1 - Math.exp(-safeDelta * lateralRate);
     currentFocusX.current = THREE.MathUtils.lerp(currentFocusX.current, desiredLocalX, slideAlpha);
     const worldFocus = localXToWorld(currentFocusX.current);
 
     const [ox, oy, oz] = CAMERA_OFFSETS[cameraPreset];
-    targetOffset.current.set(ox, oy, oz);
+    const zoomScale =
+      cameraPreset === 'focus' || cameraPreset === 'pov' ? currentZoom.current : 1.0;
+    targetOffset.current.set(ox * zoomScale, oy * zoomScale, oz * zoomScale);
     const presetAlpha = 1 - Math.exp(-safeDelta * 6.5);
     offsetVec.current.lerp(targetOffset.current, presetAlpha);
 
