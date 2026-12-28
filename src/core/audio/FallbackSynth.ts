@@ -13,6 +13,7 @@ export class FallbackSynth {
   private ctx: AudioContext | null = null;
   private compressor: DynamicsCompressorNode | null = null;
   private masterGain: GainNode | null = null;
+  private mutedNoiseBuffer: AudioBuffer | null = null;
   private enabled = false;
   private lastPlayedIds = new Set<string>();
   private transposeSemitones = 0;
@@ -21,6 +22,11 @@ export class FallbackSynth {
     this.enabled = enabled;
     if (!enabled) {
       this.lastPlayedIds.clear();
+      if (this.ctx && this.ctx.state === 'running') {
+        void this.ctx.suspend().catch(() => {
+          // Ignore suspend errors
+        });
+      }
     } else {
       this.unlock();
     }
@@ -82,6 +88,10 @@ export class FallbackSynth {
       const src = this.ctx.createBufferSource();
       src.buffer = silent;
       src.connect(this.ctx.destination);
+      src.onended = () => {
+        src.disconnect();
+        src.buffer = null;
+      };
       src.start(0);
     } catch {
       // Ignore
@@ -124,20 +134,26 @@ export class FallbackSynth {
     this.lastPlayedIds = currentIds;
   }
 
+  private getMutedNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (!this.mutedNoiseBuffer || this.mutedNoiseBuffer.sampleRate !== ctx.sampleRate) {
+      const bufferSize = Math.floor(ctx.sampleRate * 0.045);
+      const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.25));
+      }
+      this.mutedNoiseBuffer = buffer;
+    }
+    return this.mutedNoiseBuffer;
+  }
+
   private triggerMutedPluck(startTime: number): void {
     const ctx = this.ctx;
     const out = this.compressor;
     if (!ctx || !out) return;
 
-    const bufferSize = Math.floor(ctx.sampleRate * 0.045);
-    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.25));
-    }
-
     const src = ctx.createBufferSource();
-    src.buffer = buffer;
+    src.buffer = this.getMutedNoiseBuffer(ctx);
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
@@ -151,6 +167,12 @@ export class FallbackSynth {
     src.connect(filter);
     filter.connect(gain);
     gain.connect(out);
+    src.onended = () => {
+      src.disconnect();
+      filter.disconnect();
+      gain.disconnect();
+      src.buffer = null;
+    };
     src.start(startTime);
   }
 
@@ -200,6 +222,14 @@ export class FallbackSynth {
     filter.connect(amp);
     amp.connect(out);
 
+    osc1.onended = () => {
+      osc1.disconnect();
+      osc2.disconnect();
+      osc2Mix.disconnect();
+      filter.disconnect();
+      amp.disconnect();
+    };
+
     osc1.start(startTime);
     osc2.start(startTime);
     const stopAt = startTime + decayTime + 0.1;
@@ -208,12 +238,20 @@ export class FallbackSynth {
   }
 
   public dispose(): void {
+    this.enabled = false;
     this.lastPlayedIds.clear();
+    this.mutedNoiseBuffer = null;
+    if (this.compressor) {
+      this.compressor.disconnect();
+      this.compressor = null;
+    }
+    if (this.masterGain) {
+      this.masterGain.disconnect();
+      this.masterGain = null;
+    }
     if (this.ctx) {
       void this.ctx.close().catch(() => {});
       this.ctx = null;
-      this.compressor = null;
-      this.masterGain = null;
     }
   }
 }

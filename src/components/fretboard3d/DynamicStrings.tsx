@@ -93,19 +93,26 @@ export function DynamicStrings({ stringCount, preset }: DynamicStringsProps) {
   const scratchDir = useRef(new THREE.Vector3());
   const scratchPos = useRef(new THREE.Vector3());
   const scratchQuat = useRef(new THREE.Quaternion());
+  const activeByStringRef = useRef<Array<(typeof playbackRef.activeNotes)[number] | null>>(
+    Array.from({ length: 8 }, () => null),
+  );
 
   useFrame((state) => {
     const { activeNotes } = playbackRef;
     const currentMs = getInterpolatedCurrentMs();
     const elapsed = state.clock.elapsedTime;
 
-    // Map active note per string (if multiple, take the highest fret)
-    const activeByString = new Map<number, (typeof activeNotes)[number]>();
+    // Map active note per string without allocating a new Map every frame
+    const activeByString = activeByStringRef.current;
+    for (let s = 0; s < count; s++) {
+      activeByString[s] = null;
+    }
     for (let i = 0; i < activeNotes.length; i++) {
       const n = activeNotes[i]!;
-      const existing = activeByString.get(n.stringIndex);
+      if (n.stringIndex < 0 || n.stringIndex >= count) continue;
+      const existing = activeByString[n.stringIndex];
       if (!existing || n.fret >= existing.fret) {
-        activeByString.set(n.stringIndex, n);
+        activeByString[n.stringIndex] = n;
       }
     }
 
@@ -121,7 +128,7 @@ export function DynamicStrings({ stringCount, preset }: DynamicStringsProps) {
       const glowMat = glowMatRefs.current[s];
       if (!upperMesh || !upperMat || !lowerMesh || !lowerMat) continue;
 
-      const activeNote = activeByString.get(s);
+      const activeNote = activeByString[s];
 
       if (!activeNote) {
         // Resting straight tapered metallic string (nut slot -> bridge saddle)

@@ -35,8 +35,14 @@ function makeNote(overrides: Partial<NoteEvent>): NoteEvent {
 
 class MockAudioNode {
   public connections: unknown[] = [];
+  public disconnected = false;
+  public onended: (() => void) | null = null;
   public connect(target: unknown): void {
     this.connections.push(target);
+  }
+  public disconnect(): void {
+    this.disconnected = true;
+    this.connections = [];
   }
 }
 
@@ -56,6 +62,9 @@ describe('FallbackSynth', () => {
     const destination = { kind: 'destination' };
     const compressors: MockAudioNode[] = [];
     const gains: MockAudioNode[] = [];
+    const oscillators: MockAudioNode[] = [];
+    const bufferSources: MockAudioNode[] = [];
+    let createdBuffers = 0;
 
     class MockAudioContext {
       public state = 'running';
@@ -63,6 +72,7 @@ describe('FallbackSynth', () => {
       public sampleRate = 44100;
       public destination = destination;
       public resume = vi.fn().mockResolvedValue(undefined);
+      public suspend = vi.fn().mockResolvedValue(undefined);
       public close = vi.fn().mockResolvedValue(undefined);
 
       public createDynamicsCompressor() {
@@ -89,13 +99,15 @@ describe('FallbackSynth', () => {
       }
 
       public createOscillator() {
-        return Object.assign(new MockAudioNode(), {
+        const node = Object.assign(new MockAudioNode(), {
           type: 'sine',
           frequency: { setValueAtTime: vi.fn() },
           detune: { value: 0 },
           start: vi.fn(),
           stop: vi.fn(),
         });
+        oscillators.push(node);
+        return node;
       }
 
       public createBiquadFilter() {
@@ -111,15 +123,18 @@ describe('FallbackSynth', () => {
       }
 
       public createBuffer(_ch: number, len: number) {
+        createdBuffers += 1;
         const data = new Float32Array(len);
-        return { getChannelData: () => data };
+        return { sampleRate: this.sampleRate, getChannelData: () => data };
       }
 
       public createBufferSource() {
-        return Object.assign(new MockAudioNode(), {
+        const node = Object.assign(new MockAudioNode(), {
           buffer: null,
           start: vi.fn(),
         });
+        bufferSources.push(node);
+        return node;
       }
     }
 
@@ -157,6 +172,21 @@ describe('FallbackSynth', () => {
     expect(pluckedAmp.connections).not.toContain(masterGain);
     expect(mutedGain.connections).not.toContain(masterGain);
 
+    // Trigger a second muted note: should reuse cached noise buffer (1 silent + 1 noise = 2 total)
+    synth.syncActiveNotes([makeNote({ id: 'dead-2', isMuted: true })], true);
+    expect(createdBuffers).toBe(2);
+
+    // Ending voice nodes disconnects them cleanly to prevent leaks
+    oscillators[0]?.onended?.();
+    expect(oscillators[0]?.disconnected).toBe(true);
+    expect(pluckedAmp.disconnected).toBe(true);
+
+    bufferSources[1]?.onended?.();
+    expect(bufferSources[1]?.disconnected).toBe(true);
+    expect(mutedGain.disconnected).toBe(true);
+
     synth.dispose();
+    expect(compressor.disconnected).toBe(true);
+    expect(masterGain.disconnected).toBe(true);
   });
 });

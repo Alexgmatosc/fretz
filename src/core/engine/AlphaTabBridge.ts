@@ -437,6 +437,7 @@ export class AlphaTabBridge {
   private finalizeLoadedScore(score: model.Score, tickCache: AlphaTabTickCache | null): void {
     const { data: normalized, scoreNoteById } = normalizeScore(score, tickCache);
     this.loadedData = normalized;
+    this.pendingScoreForMidi = null;
     this.scoreNoteById = scoreNoteById;
     this.mutatedScoreNotes.clear();
     this.notesOverrideByTrack = {};
@@ -892,6 +893,11 @@ export class AlphaTabBridge {
       this.pendingMidiReloadUnsub();
       this.pendingMidiReloadUnsub = null;
     }
+    this.scoreNoteById.clear();
+    this.mutatedScoreNotes.clear();
+    this.notesOverrideByTrack = {};
+    this.loadedData = null;
+    this.pendingScoreForMidi = null;
     this.api.destroy();
   }
 }
