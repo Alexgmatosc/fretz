@@ -24,12 +24,7 @@ import {
   DEFAULT_SOUNDFONT,
   isSupportedSoundFontFile,
 } from './core/engine/soundFonts';
-import {
-  computeTuningPitchShift,
-  findTuningPresetById,
-  remapNotesToTuning,
-  type TuningMode,
-} from './core/music/TuningRemapper';
+import { findTuningPresetById, remapNotesToTuning } from './core/music/TuningRemapper';
 import {
   buildSongId,
   deleteSavedLoop,
@@ -547,7 +542,7 @@ export default function App() {
     bridgeRef.current?.selectTrack(trackIndex);
   }, []);
 
-  const handleTuningChange = useCallback((presetId: string | null, mode: TuningMode) => {
+  const applyTuningAndPitch = useCallback((presetId: string | null, pitchSemitones: number) => {
     const bridge = bridgeRef.current;
     const loaded = bridge?.getLoadedScore();
     const state = useAppStore.getState();
@@ -555,11 +550,12 @@ export default function App() {
     const activeTrack = loaded?.tracks.find((t) => t.index === trackIdx);
     if (!bridge || !loaded || !activeTrack) return;
 
+    const clampedPitch = Math.max(-12, Math.min(12, Math.round(pitchSemitones)));
     const originalNotes = loaded.notesByTrack[trackIdx] ?? [];
 
-    if (!presetId || mode === 'original') {
-      bridge.setTrackNotesOverride(trackIdx, null);
+    if (!presetId && clampedPitch === 0) {
       bridge.setTranspose(0);
+      bridge.setTrackNotesOverride(trackIdx, null, 0);
       setPlaybackTrackData(originalNotes, loaded.measures);
       state.setTransposeSemitones(0);
       state.setTuningAdaptation({
@@ -572,44 +568,32 @@ export default function App() {
       return;
     }
 
-    const preset = findTuningPresetById(presetId);
-    if (!preset) return;
+    const preset = presetId ? findTuningPresetById(presetId) : null;
+    const targetTuning = preset ? preset.tuning : activeTrack.tuning;
 
-    if (mode === 'shift-pitch') {
-      // Mode A: Keep original frets, shift audio pitch to match user's physical tuning
-      const deltaSemitones = computeTuningPitchShift(
-        activeTrack.tuning,
-        preset.tuning,
-        activeTrack.stringCount,
-      );
-      bridge.setTrackNotesOverride(trackIdx, null);
-      bridge.setTranspose(deltaSemitones);
-      setPlaybackTrackData(originalNotes, loaded.measures);
-      state.setTransposeSemitones(deltaSemitones);
-      state.setTuningAdaptation({
-        tuningMode: 'shift-pitch',
-        targetTuningPresetId: presetId,
-        effectiveTuning: preset.tuning,
-        effectiveStringCount: activeTrack.stringCount,
-        octaveShiftedCount: 0,
-      });
-      return;
-    }
-
-    // Mode B: Original audio pitch (0 st), mathematically remap all frets to target tuning (+1 oct if out of range)
-    const result = remapNotesToTuning(originalNotes, preset.tuning);
-    bridge.setTranspose(0);
-    bridge.setTrackNotesOverride(trackIdx, result.notes);
+    // Remap every note to `(orig.midiPitch + clampedPitch)` on `targetTuning`,
+    // automatically moving out-of-range notes to the nearest playable octave (±12 st).
+    const result = remapNotesToTuning(originalNotes, targetTuning, clampedPitch);
+    bridge.setTranspose(clampedPitch);
+    bridge.setTrackNotesOverride(trackIdx, result.notes, clampedPitch);
     setPlaybackTrackData(result.notes, loaded.measures);
-    state.setTransposeSemitones(0);
+    state.setTransposeSemitones(clampedPitch);
     state.setTuningAdaptation({
       tuningMode: 'remap-frets',
       targetTuningPresetId: presetId,
-      effectiveTuning: result.targetTuning,
-      effectiveStringCount: result.targetStringCount,
+      effectiveTuning: preset ? result.targetTuning : null,
+      effectiveStringCount: preset ? result.targetStringCount : null,
       octaveShiftedCount: result.octaveShiftedCount,
     });
   }, []);
+
+  const handleTargetTuningChange = useCallback(
+    (presetId: string | null) => {
+      const currentPitch = useAppStore.getState().transposeSemitones;
+      applyTuningAndPitch(presetId, currentPitch);
+    },
+    [applyTuningAndPitch],
+  );
 
   const handleToggleMute = useCallback((trackIndex: number, nextMuted: boolean) => {
     bridgeRef.current?.setTrackMute(trackIndex, nextMuted);
@@ -644,10 +628,13 @@ export default function App() {
     useAppStore.getState().setCountInEnabled(enabled);
   }, []);
 
-  const handleTransposeChange = useCallback((semitones: number) => {
-    bridgeRef.current?.setTranspose(semitones);
-    useAppStore.getState().setTransposeSemitones(semitones);
-  }, []);
+  const handleTransposeChange = useCallback(
+    (semitones: number) => {
+      const currentPresetId = useAppStore.getState().targetTuningPresetId;
+      applyTuningAndPitch(currentPresetId, semitones);
+    },
+    [applyTuningAndPitch],
+  );
 
   const handleSetLoopRange = useCallback(
     (startMeasure: number | null, endMeasure: number | null) => {
@@ -1005,7 +992,10 @@ export default function App() {
       )}
 
       {/* Dedicated Tuning & Pitch Drawer */}
-      <TuningDrawer onTuningChange={handleTuningChange} onTransposeChange={handleTransposeChange} />
+      <TuningDrawer
+        onTargetTuningChange={handleTargetTuningChange}
+        onTransposeChange={handleTransposeChange}
+      />
 
       {/* Library, Saved Clips & Backing Audio Sync Drawer */}
       <LibraryDrawer

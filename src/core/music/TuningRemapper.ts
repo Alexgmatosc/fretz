@@ -234,15 +234,20 @@ function fitPitchToRange(
 }
 
 /**
- * Mathematically remaps a track's `NoteEvent[]` so they sound at their **exact original pitches**
- * on a new `targetTuning`:
- * - If a note does not exist on the target tuning (e.g. low D2 on an E-Standard guitar),
- *   it automatically moves up to the next available octave (+12 semitones).
+ * Mathematically remaps a track's `NoteEvent[]` onto `targetTuningInput` with an optional
+ * `pitchShiftSemitones` offset (-12..+12):
+ * - Target pitch for each note is `note.midiPitch + pitchShiftSemitones`.
+ * - If that pitch does not exist on `targetTuningInput` (e.g. low D2 on an E-Standard guitar),
+ *   it automatically moves up/down by octaves (±12 semitones) to the nearest playable octave.
  * - Resolves string/fret positions ergonomically to minimize hand jumps and prevent
  *   string collisions within simultaneous chords.
  * - Also updates `slideTargetFret` and `hammerPullTargetFret` consistently.
  */
-export function remapNotesToTuning(notes: NoteEvent[], targetTuningInput: number[]): RemapResult {
+export function remapNotesToTuning(
+  notes: NoteEvent[],
+  targetTuningInput: number[],
+  pitchShiftSemitones = 0,
+): RemapResult {
   const targetTuning = getNormalizedTuning(targetTuningInput, targetTuningInput.length || 6);
   const targetStringCount = targetTuning.length;
   const minMidi = Math.min(...targetTuning);
@@ -281,7 +286,8 @@ export function remapNotesToTuning(notes: NoteEvent[], targetTuningInput: number
         continue;
       }
 
-      const { pitch, shifted } = fitPitchToRange(note.midiPitch, minMidi, maxMidi);
+      const desiredPitch = note.midiPitch + pitchShiftSemitones;
+      const { pitch, shifted } = fitPitchToRange(desiredPitch, minMidi, maxMidi);
       if (shifted) octaveShiftedCount += 1;
 
       // Enumerate all playable (stringIndex, fret) candidates on targetTuning

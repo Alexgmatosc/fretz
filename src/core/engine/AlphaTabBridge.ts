@@ -508,7 +508,16 @@ export class AlphaTabBridge {
       }
       this.lastTick = event.currentTick;
 
-      this.emitPositionSnapshot(event.currentTime, event.currentTick, event.endTime, event.endTick);
+      // Always convert MIDI tick -> 100%-speed song ms via tickCache so 2D tab & 3D fretboard
+      // stay 100% locked to audio at ANY playback speed (25%..150%).
+      const tickCache = this.api.tickCache;
+      const songCurrentMs =
+        tickCache && tickCache.masterBars.length > 0
+          ? tickCache.tickToTime(event.currentTick)
+          : event.currentTime * this.api.playbackSpeed;
+      const songEndMs = this.loadedData?.metadata.durationMs ?? event.endTime;
+
+      this.emitPositionSnapshot(songCurrentMs, event.currentTick, songEndMs, event.endTick);
     });
 
     this.api.error.on((error) => {
@@ -700,7 +709,11 @@ export class AlphaTabBridge {
     this.api.loadMidiForScore();
   }
 
-  public setTrackNotesOverride(trackIndex: number, notes: NoteEvent[] | null): void {
+  public setTrackNotesOverride(
+    trackIndex: number,
+    notes: NoteEvent[] | null,
+    baseTransposeSemitones = 0,
+  ): void {
     this.notesOverrideByTrack[trackIndex] = notes;
 
     // 1. Restore any previously octave-shifted alphaTab notes back to their original score pitch
@@ -711,8 +724,8 @@ export class AlphaTabBridge {
     }
     this.mutatedScoreNotes.clear();
 
-    // 2. Apply any per-note pitch shifts (e.g. +12 st octave fallback) directly to alphaTab's score
-    //    so synthesized audio matches the exact octave shown on the 3D fretboard & 2D tab.
+    // 2. Apply any EXTRA per-note pitch shifts beyond `baseTransposeSemitones` (e.g. +12 st octave
+    //    fallback when a note is out of range of the target tuning) so audio matches the fretboard.
     if (notes && this.loadedData) {
       const originalNotes = this.loadedData.notesByTrack[trackIndex] ?? [];
       const originalPitchById = new Map<string, number>();
@@ -724,13 +737,14 @@ export class AlphaTabBridge {
       for (const remapped of notes) {
         const origPitch = originalPitchById.get(remapped.id);
         if (origPitch === undefined) continue;
-        const pitchDelta = remapped.midiPitch - origPitch;
-        if (pitchDelta === 0) continue;
+        const expectedPitch = origPitch + baseTransposeSemitones;
+        const extraDelta = remapped.midiPitch - expectedPitch;
+        if (extraDelta === 0) continue;
 
         const alphaNote = this.scoreNoteById.get(remapped.id);
         if (alphaNote && !shiftedAlphaNotes.has(alphaNote)) {
           shiftedAlphaNotes.add(alphaNote);
-          this.applyPitchDeltaToAlphaNote(alphaNote, pitchDelta);
+          this.applyPitchDeltaToAlphaNote(alphaNote, extraDelta);
           needsMidiReload = true;
         }
       }

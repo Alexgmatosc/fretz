@@ -101,17 +101,19 @@ export function ScrollingTabCanvas({ stringCount, tuning }: ScrollingTabCanvasPr
     let lastDrawnCurrentMs = -1;
     let lastDrawnPlaying = false;
     let lastDrawnTrackLen = -1;
+    let lastDrawnUpdatedAt = -1;
     const minFrameMs = 1000 / 45; // Crisp smooth 45 FPS cap (saves battery/heat on 120Hz displays)
 
     const render = (now: number) => {
       const currentMs = getInterpolatedCurrentMs(now);
-      const { trackNotes, measures, isPlaying } = playbackRef;
+      const { trackNotes, measures, isPlaying, lastUpdatedAt } = playbackRef;
 
       // Skip redundant redraws completely when paused and nothing changed
       const stateChanged =
         Math.abs(currentMs - lastDrawnCurrentMs) > 0.25 ||
         isPlaying !== lastDrawnPlaying ||
-        trackNotes.length !== lastDrawnTrackLen;
+        trackNotes.length !== lastDrawnTrackLen ||
+        lastUpdatedAt !== lastDrawnUpdatedAt;
 
       if (!stateChanged || (isPlaying && now - lastDrawMs < minFrameMs)) {
         rafId = window.requestAnimationFrame(render);
@@ -122,6 +124,7 @@ export function ScrollingTabCanvas({ stringCount, tuning }: ScrollingTabCanvasPr
       lastDrawnCurrentMs = currentMs;
       lastDrawnPlaying = isPlaying;
       lastDrawnTrackLen = trackNotes.length;
+      lastDrawnUpdatedAt = lastUpdatedAt;
 
       const playheadX = Math.max(LEFT_RAIL_WIDTH + 64, width * PLAYHEAD_RATIO);
       const topPad = 26;
