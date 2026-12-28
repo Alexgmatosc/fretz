@@ -114,7 +114,9 @@ export function NoteMarkers({ stringCount }: NoteMarkersProps) {
       if (!group) continue;
 
       const note = activeNotes[i];
-      if (!note) {
+      // Open ringing strings (fret 0, not muted) omit the fretboard focus marker so it
+      // doesn't look like you're pressing a fret; DynamicStrings highlights & vibrates them in red.
+      if (!note || (note.fret === 0 && !note.isMuted)) {
         group.visible = false;
         if (connector) connector.visible = false;
         if (bendStretch) bendStretch.visible = false;
@@ -252,7 +254,7 @@ export function NoteMarkers({ stringCount }: NoteMarkersProps) {
       if (!group) continue;
 
       const note = upcomingNotes[i];
-      if (!note) {
+      if (!note || (note.fret === 0 && !note.isMuted)) {
         group.visible = false;
         continue;
       }

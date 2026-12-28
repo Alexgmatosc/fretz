@@ -177,7 +177,7 @@ export function LeapingCometOrbs({ stringCount }: LeapingCometOrbsProps) {
       // Case 1: Only nextBeat exists (before song's very first note)
       if (!fromNote && toNote) {
         const timeUntil = toNote.startMs - currentMs;
-        if (timeUntil > 900) {
+        if (timeUntil > 900 || (toNote.fret === 0 && !toNote.isMuted)) {
           head.visible = false;
           for (let s = 0; s < TRAIL_SEGMENTS; s++) {
             if (trailRow[s]) trailRow[s]!.visible = false;
@@ -223,6 +223,16 @@ export function LeapingCometOrbs({ stringCount }: LeapingCometOrbsProps) {
       const leapStartMs = toNote ? toNote.startMs - leapDurationMs : Infinity;
 
       if (!toNote || currentMs < leapStartMs) {
+        // When releasing onto an open string (fret 0), hide the focus orb so it doesn't
+        // look like a finger pressing the nut; the string itself glows red and vibrates.
+        if (fromNote.fret === 0 && !fromNote.isMuted) {
+          head.visible = false;
+          for (let s = 0; s < TRAIL_SEGMENTS; s++) {
+            if (trailRow[s]) trailRow[s]!.visible = false;
+          }
+          continue;
+        }
+
         // Rest warmly right on top of the active note (riding sideways with bends & vibrato!)
         const activeAgeMs = currentMs - fromNote.startMs;
         if (activeAgeMs > Math.max(1800, fromNote.durationMs + 500)) {
@@ -237,6 +247,34 @@ export function LeapingCometOrbs({ stringCount }: LeapingCometOrbsProps) {
         head.position.set(fromX, 0.155, fromZ);
         const pulse = 1 + Math.sin(elapsed * 16) * 0.08;
         head.scale.setScalar(pulse);
+        for (let s = 0; s < TRAIL_SEGMENTS; s++) {
+          if (trailRow[s]) trailRow[s]!.visible = false;
+        }
+        continue;
+      }
+
+      // If transitioning to an open string (releasing off a fret), hide the comet orb
+      // so the focus cleanly disappears instead of diving onto the nut.
+      if (toNote.fret === 0 && !toNote.isMuted) {
+        head.visible = false;
+        for (let s = 0; s < TRAIL_SEGMENTS; s++) {
+          if (trailRow[s]) trailRow[s]!.visible = false;
+        }
+        continue;
+      }
+
+      // If leaping from an open string to a fretted note, drop the orb smoothly onto the target fret
+      // instead of launching a tail from the nut.
+      if (fromNote.fret === 0 && !fromNote.isMuted) {
+        const toX = getNoteX(toNote);
+        const toZ = getStringZ(toNote.stringIndex, count, toX);
+        const leapT = Math.max(
+          0,
+          Math.min(1, (currentMs - leapStartMs) / Math.max(1, leapDurationMs)),
+        );
+        head.visible = true;
+        head.position.set(toX, 0.14 + (1 - leapT) * 0.9, toZ);
+        head.scale.setScalar(0.85 + leapT * 0.2);
         for (let s = 0; s < TRAIL_SEGMENTS; s++) {
           if (trailRow[s]) trailRow[s]!.visible = false;
         }
