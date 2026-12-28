@@ -26,6 +26,12 @@ import { getInterpolatedCurrentMs, playbackRef } from '../../store/playbackRef';
 import { useAppStore } from '../../store/useAppStore';
 import type { InstrumentModelId } from '../fretboard3d/instrumentPresets';
 import { ScrollingTabCanvas } from '../tab2d/ScrollingTabCanvas';
+import {
+  SAFE_ZONE_OPTIONS,
+  SAFE_ZONE_SPECS,
+  SafeZoneOverlay,
+  type SafeZonePresetId,
+} from './SafeZoneOverlay';
 import { StudioFretboardStage } from './StudioFretboardStage';
 
 interface VideoExportStudioModalProps {
@@ -76,6 +82,7 @@ export function VideoExportStudioModal({
   const [vignetteStrength, setVignetteStrength] = useState(0.55);
   const [cameraZoom, setCameraZoom] = useState(1.0);
   const [tabStyle, setTabStyle] = useState<ExportTabStyle>('minimal');
+  const [safeZone, setSafeZone] = useState<SafeZonePresetId>('off');
   const [showHeader, setShowHeader] = useState(true);
   const [showWatermark, setShowWatermark] = useState(true);
   const [customTitle, setCustomTitle] = useState('');
@@ -639,6 +646,9 @@ export function VideoExportStudioModal({
               </div>
             )}
 
+            {/* Preview-only 9:16 Safe Zone guide (never drawn onto the exported video) */}
+            {isVertical && <SafeZoneOverlay preset={safeZone} />}
+
             {/* Live Recording Badge */}
             {isExporting && (
               <div className="absolute top-3 right-3 z-20 flex items-center gap-1.5 rounded-full border border-rose-400/40 bg-rose-950/85 px-2.5 py-1 font-mono text-[11px] font-semibold text-rose-100">
@@ -939,6 +949,38 @@ export function VideoExportStudioModal({
                   ))}
                 </div>
               </div>
+
+              {isVertical && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] text-neutral-400">
+                    <span>Safe Zone Guide</span>
+                    <span className="font-mono text-[10px] text-neutral-500">Preview only</span>
+                  </div>
+                  <div className="grid grid-cols-5 gap-1">
+                    {SAFE_ZONE_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={isExporting}
+                        aria-pressed={safeZone === opt.id}
+                        onClick={() => setSafeZone(opt.id)}
+                        className={`h-7 rounded-md border text-[10px] font-medium transition ${
+                          safeZone === opt.id
+                            ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-100'
+                            : 'border-white/8 bg-[#111215] text-neutral-400 hover:text-neutral-200'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  {safeZone !== 'off' && (
+                    <p className="text-[10px] leading-snug text-neutral-500">
+                      {SAFE_ZONE_SPECS[safeZone].sourceNote}
+                    </p>
+                  )}
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-1.5">
                 <button
