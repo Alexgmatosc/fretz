@@ -94,6 +94,7 @@ export default function App() {
   const effectiveTuning = useAppStore((s) => s.effectiveTuning);
   const effectiveStringCount = useAppStore((s) => s.effectiveStringCount);
   const currentChord = useAppStore((s) => s.currentChord);
+  const showChords = useAppStore((s) => s.showChords);
   const showDiagnostics = useAppStore((s) => s.showDiagnostics);
   const setShowDiagnostics = useAppStore((s) => s.setShowDiagnostics);
 
@@ -938,8 +939,8 @@ export default function App() {
             <FingerLegend />
           </div>
 
-          {/* Floating Chord Card (bottom-right) */}
-          {metadata && (
+          {/* Floating Chord Card (bottom-right, opt-in and off by default) */}
+          {metadata && showChords && (
             <div className="pointer-events-none absolute right-3 bottom-3 z-10">
               <ChordCard chord={currentChord} compact />
             </div>

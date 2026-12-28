@@ -58,6 +58,8 @@ export function TransportBar({
   const setMixerOpen = useAppStore((s) => s.setMixerOpen);
   const tuningOpen = useAppStore((s) => s.tuningOpen);
   const setTuningOpen = useAppStore((s) => s.setTuningOpen);
+  const showChords = useAppStore((s) => s.showChords);
+  const setShowChords = useAppStore((s) => s.setShowChords);
   const tuningMode = useAppStore((s) => s.tuningMode);
   const targetTuningPresetId = useAppStore((s) => s.targetTuningPresetId);
   const transposeSemitones = useAppStore((s) => s.transposeSemitones);
@@ -343,8 +345,23 @@ export function TransportBar({
           </div>
         </div>
 
-        {/* RIGHT ZONE: Dedicated Tuning · Mixer · Library Studio Panels */}
+        {/* RIGHT ZONE: Chords Toggle · Dedicated Tuning · Mixer · Library Studio Panels */}
         <div role="group" aria-label="Studio panels" className="flex items-center gap-1.5">
+          <button
+            type="button"
+            disabled={disabled}
+            aria-pressed={showChords}
+            onClick={() => setShowChords(!showChords)}
+            title="Show/hide chord diagram overlay"
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-35 ${
+              showChords
+                ? 'border-[#3b82f6]/60 bg-[#3b82f6]/18 text-white'
+                : 'border-white/8 bg-[#1d2026] text-neutral-300 hover:bg-[#262a33] hover:text-white'
+            }`}
+          >
+            <span>Chords</span>
+          </button>
+
           <button
             type="button"
             aria-pressed={tuningOpen}

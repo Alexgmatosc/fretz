@@ -45,6 +45,7 @@ interface AppState {
   // UI toggles
   mixerOpen: boolean;
   tuningOpen: boolean;
+  showChords: boolean;
   showDiagnostics: boolean;
 
   setStatus: (status: PlayerStatus) => void;
@@ -83,6 +84,7 @@ interface AppState {
   updateSpeedTrainer: (patch: Partial<SpeedTrainerConfig>) => void;
   setMixerOpen: (open: boolean) => void;
   setTuningOpen: (open: boolean) => void;
+  setShowChords: (show: boolean) => void;
   setShowDiagnostics: (show: boolean) => void;
   resetScore: () => void;
 }
@@ -129,6 +131,7 @@ export const useAppStore = create<AppState>((set) => ({
 
   mixerOpen: false,
   tuningOpen: false,
+  showChords: false,
   showDiagnostics: false,
 
   setStatus: (status) => set({ status }),
@@ -208,6 +211,7 @@ export const useAppStore = create<AppState>((set) => ({
     set((state) => ({ mixerOpen, tuningOpen: mixerOpen ? false : state.tuningOpen })),
   setTuningOpen: (tuningOpen) =>
     set((state) => ({ tuningOpen, mixerOpen: tuningOpen ? false : state.mixerOpen })),
+  setShowChords: (showChords) => set({ showChords }),
   setShowDiagnostics: (showDiagnostics) => set({ showDiagnostics }),
   resetScore: () =>
     set({
