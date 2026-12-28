@@ -7,14 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-28
+
 ### Added
 
 - Auto-detected mobile studio interface (`MobileStudioShell` + `useIsMobile`) keeping both the 2D scrolling tab and 3D fretboard always visible on narrow/touch screens while leaving desktop unchanged.
 - Zero-dependency Web Audio API plucked-string fallback synthesizer (`FallbackSynth`) selectable in mobile View settings and auto-enabled on mobile if the SoundFont bank is not yet ready.
-- SemVer pre-1.0 versioning reset (`0.2.0`) and this `CHANGELOG.md`.
+- Non-intrusive `"SoundFont listo — cambiar"` banner on mobile when `FallbackSynth` was auto-enabled and the full SoundFont finishes loading, enabling seamless mid-playback switching without losing the current measure.
 
 ### Fixed
 
+- Routed `FallbackSynth` voice outputs (`triggerPluckedNote` and `triggerMutedPluck`) through `DynamicsCompressorNode` before `masterGain` to prevent digital clipping on full 4–6 note strummed chords, and cleaned up the compressor reference in `dispose()`.
 - iOS Safari/Chrome audio unlock (`navigator.audioSession.type = 'playback'` and `AudioContext.resume()` inside the Play tap gesture).
 - Explicit `core.fontDirectory = '/font/'` and suppression of non-fatal offscreen SMuFL music font warnings in `AlphaTabBridge`.
 
@@ -44,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Drag & Drop Guitar Pro file loading (`.gp`, `.gp3`, `.gp4`, `.gp5`, `.gpx`) with local SoundFont playback, multitrack mixer, and real-time 2D scrolling tablature synchronized with a 3D guitar/bass fretboard.
 - Mathematical chord analysis (`ChordResolver` in Z12 with Krumhansl-Schmuckler key estimation), Speed Trainer, IndexedDB song/loop persistence, local MP3/WAV audio sync, and thermal-friendly 30/60 FPS demand rendering.
 
-[Unreleased]: https://github.com/Alexgmatosc/fretz/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Alexgmatosc/fretz/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Alexgmatosc/fretz/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Alexgmatosc/fretz/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Alexgmatosc/fretz/releases/tag/v0.1.0

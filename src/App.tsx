@@ -68,6 +68,7 @@ export default function App() {
 
   const isMobile = useIsMobile();
   const [fallbackSynthEnabled, setFallbackSynthEnabled] = useState(false);
+  const [fallbackAutoEnabled, setFallbackAutoEnabled] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [instrumentModel, setInstrumentModel] = useState<InstrumentModelId>('strat-red-glb');
   const [cameraPreset, setCameraPreset] = useState<CameraPresetId>('focus');
@@ -726,6 +727,7 @@ export default function App() {
     if (isMobile && !state.soundFontReady && !fallbackSynthEnabled && !audioSyncState.enabled) {
       synth?.setEnabled(true);
       setFallbackSynthEnabled(true);
+      setFallbackAutoEnabled(true);
       bridgeRef.current?.setMasterVolume(0);
     }
     bridgeRef.current?.playPause();
@@ -735,6 +737,7 @@ export default function App() {
     (enabled: boolean) => {
       fallbackSynthRef.current?.setEnabled(enabled);
       setFallbackSynthEnabled(enabled);
+      setFallbackAutoEnabled(false);
       if (enabled) {
         bridgeRef.current?.setMasterVolume(0);
       } else if (!audioSyncState.enabled) {
@@ -833,6 +836,7 @@ export default function App() {
           canPlay={canPlay}
           hasExternalAudio={audioSyncState.enabled}
           fallbackSynthEnabled={fallbackSynthEnabled}
+          fallbackAutoEnabled={fallbackAutoEnabled}
           onToggleFallbackSynth={handleToggleFallbackSynth}
           onOpenFile={() => fileInputRef.current?.click()}
           onLoadDemo={() => void handleLoadDemo()}
