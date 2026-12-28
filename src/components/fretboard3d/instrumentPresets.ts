@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 
-export type InstrumentModelId = 'ltd-te200' | 'fender-pbass';
+export type InstrumentModelId = 'strat-red-glb' | 'ltd-te200' | 'fender-pbass';
 export type CameraPresetId = 'focus' | 'pov' | 'instrument' | 'topdown';
 
 export interface InstrumentPreset {
   id: InstrumentModelId;
   label: string;
   shortLabel: string;
+  isGlbModel?: boolean;
   bodyStyle: 'tele-hh' | 'pbass';
   sunburstCenter: string;
   sunburstMid: string;
@@ -33,6 +34,35 @@ export interface InstrumentPreset {
 }
 
 export const INSTRUMENT_PRESETS: Record<InstrumentModelId, InstrumentPreset> = {
+  'strat-red-glb': {
+    id: 'strat-red-glb',
+    label: 'Red Stratocaster (3D GLB)',
+    shortLabel: 'Red Strat 3D',
+    isGlbModel: true,
+    bodyStyle: 'tele-hh',
+    sunburstCenter: '#dc2626',
+    sunburstMid: '#991b1b',
+    sunburstEdge: '#450a0a',
+    pickguardColor: '#f8fafc',
+    pickguardBevelColor: '#e2e8f0',
+    fretboardBase: '#4b2d1e',
+    fretboardGrain: '#2b160d',
+    neckBackColor: '#d8b077',
+    headstockColor: '#d8b077',
+    headstockSunburst: false,
+    headstockStyle: 'ltd-inline',
+    tunerColor: '#e2e8f0',
+    tunerButtonColor: '#f1f5f9',
+    inlayOffsetZ: 0,
+    inlayColor: '#f1f5f9',
+    nutColor: '#f8fafc',
+    woundStringColor: '#cbd5e1',
+    plainStringColor: '#f1f5f9',
+    fretWireColor: '#e2e8f0',
+    backdropColor: '#0e1015',
+    ambientTint: '#ef4444',
+    isBassModel: false,
+  },
   'ltd-te200': {
     id: 'ltd-te200',
     label: 'ESP LTD TE-200 Tobacco Sunburst',

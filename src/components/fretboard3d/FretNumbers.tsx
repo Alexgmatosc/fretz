@@ -108,11 +108,13 @@ export function FretNumbers({ stringCount, tuning, uprightRotation = 0 }: FretNu
       {stringLabels.map((label, idx) => (
         <Text
           key={`${label}-${idx}`}
-          position={[0.16, 0.14, getStringZ(idx, count)]}
+          position={[0.16, 0.14, getStringZ(idx, count, 0)]}
           rotation={[-Math.PI * 0.5, 0, uprightRotation]}
           fontSize={0.14}
           fontWeight={700}
-          color="#cbd5e1"
+          color="#f8fafc"
+          outlineWidth={0.024}
+          outlineColor="#090a0e"
           anchorX="center"
           anchorY="middle"
         >

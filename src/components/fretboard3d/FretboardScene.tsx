@@ -1,10 +1,11 @@
-import { useEffect, useRef } from 'react';
+import { Suspense, useEffect, useRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Camera } from 'lucide-react';
 import * as THREE from 'three';
 import { playbackRef } from '../../store/playbackRef';
 import { DynamicStrings } from './DynamicStrings';
 import { FretNumbers } from './FretNumbers';
+import { GlbGuitarModel } from './GlbGuitarModel';
 import { InstrumentBody } from './InstrumentBody';
 import { LeapingCometOrbs } from './LeapingCometOrbs';
 import { NeckMesh } from './NeckMesh';
@@ -158,6 +159,8 @@ interface FretboardSceneProps {
   stringCount: number;
   tuning: number[];
   trackName: string;
+  /** Restricts the instrument switcher to Bass-only or Guitar-only models when a song is loaded. */
+  instrumentFilter: 'all' | 'bass' | 'guitar';
   instrumentModel: InstrumentModelId;
   onInstrumentModelChange: (model: InstrumentModelId) => void;
   cameraPreset: CameraPresetId;
@@ -170,6 +173,7 @@ export function FretboardScene({
   stringCount,
   tuning,
   trackName,
+  instrumentFilter,
   instrumentModel,
   onInstrumentModelChange,
   cameraPreset,
@@ -177,6 +181,13 @@ export function FretboardScene({
   targetFps,
   onTargetFpsChange,
 }: FretboardSceneProps) {
+  const availableModels =
+    instrumentFilter === 'bass'
+      ? INSTRUMENT_PRESET_LIST.filter((m) => m.isBassModel)
+      : instrumentFilter === 'guitar'
+        ? INSTRUMENT_PRESET_LIST.filter((m) => !m.isBassModel)
+        : INSTRUMENT_PRESET_LIST;
+
   const preset = INSTRUMENT_PRESETS[instrumentModel];
   const initialWorld = localXToWorld(
     cameraPreset === 'focus' || cameraPreset === 'pov' ? getFretCenterX(5) : 11.0,
@@ -192,7 +203,7 @@ export function FretboardScene({
         </span>
 
         <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-black/60 p-0.5 backdrop-blur-md">
-          {INSTRUMENT_PRESET_LIST.map((item) => {
+          {availableModels.map((item) => {
             const active = item.id === instrumentModel;
             return (
               <button
@@ -296,8 +307,16 @@ export function FretboardScene({
         <SmartCamera cameraPreset={cameraPreset} />
 
         <group rotation={[0, GUITAR_DIAGONAL_Y, 0]}>
-          <InstrumentBody stringCount={stringCount} preset={preset} />
-          <NeckMesh stringCount={stringCount} preset={preset} />
+          {preset.isGlbModel ? (
+            <Suspense fallback={<NeckMesh stringCount={stringCount} preset={preset} />}>
+              <GlbGuitarModel />
+            </Suspense>
+          ) : (
+            <>
+              <InstrumentBody stringCount={stringCount} preset={preset} />
+              <NeckMesh stringCount={stringCount} preset={preset} />
+            </>
+          )}
           <DynamicStrings stringCount={stringCount} preset={preset} />
           <NoteMarkers stringCount={stringCount} />
           <LeapingCometOrbs stringCount={stringCount} />

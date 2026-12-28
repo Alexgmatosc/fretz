@@ -175,7 +175,7 @@ export function LeapingCometOrbs({ stringCount }: LeapingCometOrbsProps) {
           continue;
         }
         const tx = getFretCenterX(toNote.fret);
-        const tz = getStringZ(toNote.stringIndex, count);
+        const tz = getStringZ(toNote.stringIndex, count, tx);
         const dropProgress = Math.max(0, Math.min(1, 1 - timeUntil / 550));
         head.visible = true;
         head.position.set(tx, 0.14 + (1 - dropProgress) * 1.4, tz);
@@ -192,7 +192,7 @@ export function LeapingCometOrbs({ stringCount }: LeapingCometOrbsProps) {
 
       const fromX = getFretCenterX(fromNote.fret);
       const fromDispZ = evaluateNoteZDisplacement(fromNote, currentMs, count, elapsed);
-      const fromZ = getStringZ(fromNote.stringIndex, count) + fromDispZ;
+      const fromZ = getStringZ(fromNote.stringIndex, count, fromX) + fromDispZ;
 
       // Case 2: No upcoming note left, or long hold before next note launches
       const gapMs = toNote ? Math.max(1, toNote.startMs - fromNote.startMs) : Infinity;
@@ -222,7 +222,7 @@ export function LeapingCometOrbs({ stringCount }: LeapingCometOrbsProps) {
 
       // Case 3: Active parabolic leap from `fromNote` -> `toNote`!
       const toX = getFretCenterX(toNote.fret);
-      const toZ = getStringZ(toNote.stringIndex, count);
+      const toZ = getStringZ(toNote.stringIndex, count, toX);
       const leapT = Math.max(
         0,
         Math.min(1, (currentMs - leapStartMs) / Math.max(1, leapDurationMs)),

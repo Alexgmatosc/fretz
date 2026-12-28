@@ -41,14 +41,23 @@ export function getNeckWidth(stringCount: number): number {
 }
 
 /**
- * Returns the Z coordinate for `stringIndex`:
+ * Returns the Z coordinate for `stringIndex` at a given X position along the neck,
+ * modeling realistic guitar/bass nut-to-bridge string taper (narrower at the nut,
+ * wider at the bridge saddles) so strings sit squarely inside the real nut slots.
  * - `stringIndex = 0` (highest / thinnest string, e.g. high `e`) -> -Z (top-right edge)
  * - `stringIndex = count - 1` (lowest / thickest string, e.g. low `E`) -> +Z (bottom-left edge)
  */
-export function getStringZ(stringIndex: number, stringCount: number): number {
+export function getStringZ(
+  stringIndex: number,
+  stringCount: number,
+  x = SCALE_LENGTH * 0.5,
+): number {
   const count = Math.max(4, Math.min(8, stringCount));
   const width = getNeckWidth(count);
-  const usable = width - 0.26;
+  const nutSpread = width * 0.65;
+  const bridgeSpread = width * 0.98;
+  const xRatio = Math.max(0, Math.min(1, x / SCALE_LENGTH));
+  const usable = nutSpread + xRatio * (bridgeSpread - nutSpread);
   const t = count > 1 ? stringIndex / (count - 1) : 0.5;
   return -usable * 0.5 + t * usable;
 }

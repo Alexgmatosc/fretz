@@ -112,7 +112,7 @@ export function NoteMarkers({ stringCount }: NoteMarkersProps) {
 
       group.visible = true;
       const x = getFretCenterX(note.fret);
-      const baseZ = getStringZ(note.stringIndex, count);
+      const baseZ = getStringZ(note.stringIndex, count, x);
       const dispZ = evaluateNoteZDisplacement(note, currentMs, count, elapsed);
       const displacedZ = baseZ + dispZ;
 
@@ -234,7 +234,7 @@ export function NoteMarkers({ stringCount }: NoteMarkersProps) {
 
       group.visible = true;
       const x = getFretCenterX(note.fret);
-      const z = getStringZ(note.stringIndex, count);
+      const z = getStringZ(note.stringIndex, count, x);
       group.position.set(x, 0.1, z);
 
       const ringMesh = ghostRingMeshRefs.current[i];
@@ -269,29 +269,35 @@ export function NoteMarkers({ stringCount }: NoteMarkersProps) {
           }}
           visible={false}
         >
-          <mesh castShadow>
-            <cylinderGeometry args={[0.2, 0.2, 0.04, 28]} />
+          {/* High-contrast dark outer collar so notes pop sharply on light maple fretboards */}
+          <mesh position={[0, -0.008, 0]} rotation={[-Math.PI * 0.5, 0, 0]}>
+            <circleGeometry args={[0.255, 28]} />
+            <meshBasicMaterial color="#090a0e" transparent opacity={0.94} side={THREE.DoubleSide} />
+          </mesh>
+
+          <mesh>
+            <cylinderGeometry args={[0.21, 0.21, 0.045, 28]} />
             <meshStandardMaterial
               ref={(el) => {
                 activeDiscMatRefs.current[i] = el;
               }}
               color="#f59e0b"
               emissive="#f59e0b"
-              emissiveIntensity={0.9}
-              roughness={0.2}
+              emissiveIntensity={1.1}
+              roughness={0.18}
               metalness={0.08}
             />
           </mesh>
 
-          <mesh position={[0, 0.022, 0]} rotation={[-Math.PI * 0.5, 0, 0]}>
-            <ringGeometry args={[0.185, 0.215, 28]} />
+          <mesh position={[0, 0.025, 0]} rotation={[-Math.PI * 0.5, 0, 0]}>
+            <ringGeometry args={[0.195, 0.228, 28]} />
             <meshBasicMaterial
               ref={(el) => {
                 activeBorderMatRefs.current[i] = el;
               }}
-              color="#fef3c7"
+              color="#ffffff"
               transparent
-              opacity={0.95}
+              opacity={0.98}
               side={THREE.DoubleSide}
             />
           </mesh>
@@ -353,16 +359,18 @@ export function NoteMarkers({ stringCount }: NoteMarkersProps) {
             0
           </Text>
 
-          {/* Crisp technique badge */}
+          {/* Crisp technique badge with dark outline for high contrast on maple */}
           <Text
             ref={(el) => {
               activeTechTextRefs.current[i] = el as unknown as TroikaTextHandle | null;
             }}
-            position={[0.3, 0.14, -0.22]}
+            position={[0.3, 0.15, -0.22]}
             rotation={[-Math.PI * 0.5, 0, 0]}
-            fontSize={0.17}
+            fontSize={0.18}
             fontWeight={800}
             color="#fef08a"
+            outlineWidth={0.032}
+            outlineColor="#090a0e"
             anchorX="center"
             anchorY="middle"
           >
@@ -424,16 +432,16 @@ export function NoteMarkers({ stringCount }: NoteMarkersProps) {
           }}
           visible={false}
         >
-          {/* Dark translucent disc */}
+          {/* Dark high-contrast upcoming disc */}
           <mesh rotation={[-Math.PI * 0.5, 0, 0]}>
-            <circleGeometry args={[0.185, 24]} />
-            <meshBasicMaterial color="#0b0c10" transparent opacity={0.78} side={THREE.DoubleSide} />
+            <circleGeometry args={[0.205, 24]} />
+            <meshBasicMaterial color="#090a0e" transparent opacity={0.94} side={THREE.DoubleSide} />
           </mesh>
 
           {/* Crisp white outline ring */}
           <mesh position={[0, 0.004, 0]} rotation={[-Math.PI * 0.5, 0, 0]}>
-            <ringGeometry args={[0.172, 0.195, 28]} />
-            <meshBasicMaterial color="#f8fafc" transparent opacity={0.85} side={THREE.DoubleSide} />
+            <ringGeometry args={[0.185, 0.214, 28]} />
+            <meshBasicMaterial color="#ffffff" transparent opacity={0.96} side={THREE.DoubleSide} />
           </mesh>
 
           {/* Contracting golden look-ahead ring */}

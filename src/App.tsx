@@ -61,7 +61,7 @@ export default function App() {
   const customSfInputRef = useRef<HTMLInputElement>(null);
 
   const [isDragging, setIsDragging] = useState(false);
-  const [instrumentModel, setInstrumentModel] = useState<InstrumentModelId>('ltd-te200');
+  const [instrumentModel, setInstrumentModel] = useState<InstrumentModelId>('strat-red-glb');
   const [cameraPreset, setCameraPreset] = useState<CameraPresetId>('focus');
   const [targetFps, setTargetFps] = useState<30 | 60>(30);
   const [practiceMode, setPracticeMode] = useState(false);
@@ -131,7 +131,7 @@ export default function App() {
           if (initialTrack?.instrument === 'Bass') {
             setInstrumentModel('fender-pbass');
           } else {
-            setInstrumentModel('ltd-te200');
+            setInstrumentModel('strat-red-glb');
           }
 
           resetPlaybackRef();
@@ -522,8 +522,9 @@ export default function App() {
       const nextTrack = loaded.tracks.find((t) => t.index === trackIndex);
       if (nextTrack?.instrument === 'Bass') {
         setInstrumentModel('fender-pbass');
-      } else if (nextTrack?.instrument === 'Guitar') {
-        setInstrumentModel('ltd-te200');
+      } else {
+        // Guitar and any other non-bass instrument use guitar models
+        setInstrumentModel((prev) => (prev === 'fender-pbass' ? 'strat-red-glb' : prev));
       }
     }
     useAppStore.getState().setSelectedTrackIndex(trackIndex);
@@ -606,6 +607,11 @@ export default function App() {
   }, []);
 
   const selectedTrack = tracks.find((t) => t.index === selectedTrackIndex);
+  const instrumentFilter: 'all' | 'bass' | 'guitar' = !metadata
+    ? 'all'
+    : selectedTrack?.instrument === 'Bass'
+      ? 'bass'
+      : 'guitar';
   const activeStringCount =
     selectedTrack?.stringCount ?? (instrumentModel === 'fender-pbass' ? 4 : 6);
   const activeTuning = selectedTrack?.tuning ?? [];
@@ -856,6 +862,7 @@ export default function App() {
             stringCount={activeStringCount}
             tuning={activeTuning}
             trackName={selectedTrack?.name ?? 'Studio Preview'}
+            instrumentFilter={instrumentFilter}
             instrumentModel={instrumentModel}
             onInstrumentModelChange={handleInstrumentModelChange}
             cameraPreset={cameraPreset}

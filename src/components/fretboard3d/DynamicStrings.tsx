@@ -64,12 +64,13 @@ export function DynamicStrings({ stringCount, preset }: DynamicStringsProps) {
         const isWound = preset.isBassModel || idx >= count - 3;
         return {
           index: idx,
-          z: getStringZ(idx, count),
+          nutZ: getStringZ(idx, count, 0),
+          bridgeZ: getStringZ(idx, count, bridgeX),
           radius: getStringRadius(idx, count, preset.isBassModel),
           baseColor: isWound ? preset.woundStringColor : preset.plainStringColor,
         };
       }),
-    [count, preset.isBassModel, preset.plainStringColor, preset.woundStringColor],
+    [bridgeX, count, preset.isBassModel, preset.plainStringColor, preset.woundStringColor],
   );
 
   // Two cylinder meshes per string: upper (nut -> fret) and lower/speaking (fret -> bridge)
@@ -114,9 +115,9 @@ export function DynamicStrings({ stringCount, preset }: DynamicStringsProps) {
       const activeNote = activeByString.get(s);
 
       if (!activeNote) {
-        // Resting straight metallic string
-        scratchA.current.set(0, STRING_Y, spec.z);
-        scratchB.current.set(bridgeX, STRING_Y, spec.z);
+        // Resting straight tapered metallic string (nut slot -> bridge saddle)
+        scratchA.current.set(0, STRING_Y, spec.nutZ);
+        scratchB.current.set(bridgeX, STRING_Y, spec.bridgeZ);
         upperMesh.visible = false;
         alignCylinderBetween(
           lowerMesh,
@@ -133,19 +134,19 @@ export function DynamicStrings({ stringCount, preset }: DynamicStringsProps) {
         continue;
       }
 
-      // Compute active fretted point (with real physical lateral bend & vibrato displacement!)
+      // Compute active fretted point (with real physical taper + lateral bend & vibrato!)
       const fretX = activeNote.fret > 0 ? getFretCenterX(activeNote.fret) : 0;
+      const restingFretZ = getStringZ(s, count, fretX);
       const dispZ = evaluateNoteZDisplacement(activeNote, currentMs, count, elapsed);
-      const displacedZ = spec.z + dispZ;
+      const displacedZ = restingFretZ + dispZ;
 
-      // Subtle high-frequency string pluck vibration on the speaking portion
       const timeSincePluck = Math.max(0, (currentMs - activeNote.startMs) / 1000);
       const vibDecay = Math.exp(-timeSincePluck * 4.5);
       const pluckRippleY = Math.sin(elapsed * 95 + s) * 0.008 * vibDecay;
 
       // Segment 1: Nut -> Bent Fret (keeps normal metallic finish, deflects physically!)
       if (fretX > 0.1) {
-        scratchA.current.set(0, STRING_Y, spec.z);
+        scratchA.current.set(0, STRING_Y, spec.nutZ);
         scratchMid.current.set(fretX, STRING_Y, displacedZ);
         alignCylinderBetween(
           upperMesh,
@@ -159,9 +160,9 @@ export function DynamicStrings({ stringCount, preset }: DynamicStringsProps) {
         upperMesh.visible = false;
       }
 
-      // Segment 2: Bent Fret -> Bridge Saddle (glows warm golden-amber!)
+      // Segment 2: Bent Fret -> Bridge Saddle (glows rich high-contrast amber-orange!)
       scratchMid.current.set(fretX, STRING_Y + pluckRippleY, displacedZ);
-      scratchB.current.set(bridgeX, STRING_Y, spec.z);
+      scratchB.current.set(bridgeX, STRING_Y, spec.bridgeZ);
       alignCylinderBetween(
         lowerMesh,
         scratchMid.current,
@@ -174,16 +175,15 @@ export function DynamicStrings({ stringCount, preset }: DynamicStringsProps) {
       const glowColor = activeNote.isMuted
         ? '#f43f5e'
         : activeNote.isBend
-          ? '#fde047'
+          ? '#f97316'
           : activeNote.isHarmonic
-            ? '#22d3ee'
-            : '#fbbf24';
+            ? '#06b6d4'
+            : '#f59e0b';
 
-      lowerMat.color.set('#fffbeb');
+      lowerMat.color.set('#fff7ed');
       lowerMat.emissive.set(glowColor);
-      lowerMat.emissiveIntensity = 1.65;
+      lowerMat.emissiveIntensity = 1.9;
 
-      // Soft outer luminous halo tube around the speaking string segment
       if (glowMesh && glowMat) {
         alignCylinderBetween(
           glowMesh,
@@ -194,7 +194,7 @@ export function DynamicStrings({ stringCount, preset }: DynamicStringsProps) {
           scratchQuat.current,
         );
         glowMat.color.set(glowColor);
-        glowMat.opacity = 0.28 + vibDecay * 0.28;
+        glowMat.opacity = 0.36 + vibDecay * 0.3;
       }
     }
   });
