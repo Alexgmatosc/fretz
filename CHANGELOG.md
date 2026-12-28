@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-28
+
+### Added
+
+- Centralized studio keyboard shortcuts (`Space`, `←`/`→`, `[`/`]`, `L`, `-`/`+`, `M`, `C`, `F`, `?`, `Esc`) that safely ignore input/select focus, plus an interactive `?` `ShortcutsModal` and header button.
+- `WebGLErrorBoundary` and `webglcontextlost`/`webglcontextrestored` handling in `FretboardScene` so 2D tablature and audio stay operational if WebGL fails or loses context, with 1-click 3D recovery.
+- Dismissible corrupt/empty file error banner and validation in `useFretzStudio`.
+- Updated `README.md` with local dev/test/build workflow, full keyboard shortcuts table, and explicit third-party asset licenses (`strat-red.glb`, `Bravura`, `GeneralUser GS`, `Sonivox`).
+
+### Changed
+
+- Restricted the fixed 6-string `strat-red-glb` model strictly to 6-string tracks, automatically falling back to the parametric `NeckMesh` + `InstrumentBody` for 5-string bass and 7/8-string guitar tracks and disabling the 6-string GLB selector option with an explanatory tooltip.
+
 ## [0.5.0] - 2026-12-28
 
 ### Added
@@ -71,7 +84,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Drag & Drop Guitar Pro file loading (`.gp`, `.gp3`, `.gp4`, `.gp5`, `.gpx`) with local SoundFont playback, multitrack mixer, and real-time 2D scrolling tablature synchronized with a 3D guitar/bass fretboard.
 - Mathematical chord analysis (`ChordResolver` in Z12 with Krumhansl-Schmuckler key estimation), Speed Trainer, IndexedDB song/loop persistence, local MP3/WAV audio sync, and thermal-friendly 30/60 FPS demand rendering.
 
-[Unreleased]: https://github.com/Alexgmatosc/fretz/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/Alexgmatosc/fretz/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/Alexgmatosc/fretz/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/Alexgmatosc/fretz/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Alexgmatosc/fretz/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Alexgmatosc/fretz/compare/v0.2.0...v0.3.0

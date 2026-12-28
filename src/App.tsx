@@ -1,10 +1,11 @@
 import { useRef } from 'react';
-import { FileMusic, Guitar, Maximize2, Minimize2, Play, Upload, X } from 'lucide-react';
+import { FileMusic, Guitar, Keyboard, Maximize2, Minimize2, Play, Upload, X } from 'lucide-react';
 import { ChordCard } from './components/chords/ChordCard';
 import { DiagnosticsPanel } from './components/controls/DiagnosticsPanel';
 import { FingerLegend } from './components/controls/FingerLegend';
 import { LibraryDrawer } from './components/controls/LibraryDrawer';
 import { MixerDrawer } from './components/controls/MixerDrawer';
+import { ShortcutsModal } from './components/controls/ShortcutsModal';
 import { TimelineBar } from './components/controls/TimelineBar';
 import { TransportBar } from './components/controls/TransportBar';
 import { TuningDrawer } from './components/controls/TuningDrawer';
@@ -175,6 +176,16 @@ export default function App() {
 
                 <button
                   type="button"
+                  onClick={() => studio.setShortcutsOpen(true)}
+                  title="Keyboard shortcuts (?)"
+                  aria-label="Open keyboard shortcuts"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-white/8 bg-[#111215] text-neutral-400 transition hover:bg-[#1d2026] hover:text-white"
+                >
+                  <Keyboard className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+
+                <button
+                  type="button"
                   onClick={studio.handleTogglePracticeMode}
                   title="Fullscreen practice mode (F)"
                   aria-label="Enter practice mode"
@@ -199,8 +210,16 @@ export default function App() {
 
           <main className="flex min-h-0 flex-1 flex-col gap-2 p-2.5">
             {studio.errorMessage && (
-              <div className="shrink-0 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
-                {studio.errorMessage}
+              <div className="flex shrink-0 items-center justify-between gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                <span>{studio.errorMessage}</span>
+                <button
+                  type="button"
+                  onClick={studio.dismissError}
+                  aria-label="Dismiss error"
+                  className="rounded p-0.5 text-rose-200/80 hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
               </div>
             )}
 
@@ -311,6 +330,8 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <ShortcutsModal open={studio.shortcutsOpen} onClose={() => studio.setShortcutsOpen(false)} />
 
       <TuningDrawer
         onTargetTuningChange={studio.handleTargetTuningChange}

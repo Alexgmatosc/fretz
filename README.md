@@ -2,13 +2,35 @@
 
 Interactive 3D Guitar & Bass practice studio for Guitar Pro files (`.gp`, `.gp3`, `.gp4`, `.gp5`, `.gpx`) — 100% client-side, zero backend required.
 
+Live demo: **https://fretz.alexmatos.dev**
+
 ## Features
 
-- **3D Interactive Fretboard (Three.js / R3F):** Parametric 4–8 string guitar & bass models, real-time physical string bending & vibration, glowing speaking strings, parabolic leaping comet guides, look-ahead target rings, and locked camera angles (`Follow`, `POV`, `Full`, `Top-Down`) with Eco `30 FPS` / `60 FPS` demand rendering.
-- **60 FPS Scrolling 2D Tablature:** Frame-interpolated Canvas 2D renderer with bends + releases, `H`/`P` slur arcs, slides, vibrato, palm mute (`PM`), harmonics (`<>`), ghost notes, and dead notes (`X`).
-- **Mathematical Harmonic Chord Engine:** Full-band $\mathbb{Z}_{12}$ pitch-class analysis with Krumhansl-Schmuckler key estimation and algorithmic playable voicing solver for any tuning.
-- **Practice Suite:** Multitrack Band Mixer (Volume, Mute, Solo, Transpose ±6 st), SoundFont library switcher + custom `.sf2`/`.sf3` layering, Speed Control (`25%–150%`), Loop A-B, Speed Trainer, Metronome + Count-in, and Distraction-Free Fullscreen Practice Mode (`F`).
-- **Offline Persistence & Real Audio Sync:** Recent `.gp` song library, saved Loop A-B presets, and user preferences stored in IndexedDB, plus local `.mp3`/`.wav` original track sync with millisecond offset tuning.
+- **3D Interactive Fretboard (Three.js / React Three Fiber):**
+  - Aligned Meshopt-compressed 3D Red Stratocaster (`strat-red.glb`, 6-string) plus parametric 4–8 string guitar & bass models (`LTD TE-200`, `Fender P-Bass`) with automatic parametric fallback on 5/7/8-string tracks.
+  - Real-time physical string bending & vibrato, flush fretboard slides, cyan legato Hammer-On/Pull-Off trails, crystalline diamond (`◇`) harmonics over fret wires, glowing speaking strings, and adaptive phrase-window zoom in/out camera (`Follow`, `POV`, `Full`, `Top-Down`) with Eco `30 FPS` / `60 FPS` demand rendering.
+  - Resilient WebGL `ErrorBoundary` + `webglcontextlost` recovery so 2D tablature and audio remain operational even if 3D context is lost.
+- **60 FPS Scrolling 2D Tablature:** Frame-interpolated Canvas 2D renderer synchronized via `alphaTab`'s `tickCache` (exact unrolled repeats, alternate endings, simile marks `%`/`%%`, and speed-locked timestamps from `25%` to `150%`).
+- **Tuning Interpolation & Pitch-to-Fret Remapping:** Play any song in another guitar/bass tuning or transpose `±12` semitones — Fretz recalculates ergonomic frets with automatic `±12 st` octave fallback reflected in both visuals and synthesized MIDI audio.
+- **Desktop & Mobile Studio UI:** Songsterr / Guitar Pro-inspired desktop console plus an auto-detected mobile studio shell (`MobileStudioShell`) keeping both the 2D tab and 3D instrument always visible, with iOS audio unlock and a zero-dependency Web Audio API fallback synthesizer (`FallbackSynth`).
+- **Practice Suite & Persistence:** Multitrack Band Mixer (Volume, Mute, Solo, SoundFont switcher & custom `.sf2`/`.sf3` layering), direct `Clip` (Loop A–B) toggle, Speed Trainer, Metronome + Count-in, opt-in mathematical Chord Card ($\mathbb{Z}_{12}$ + Krumhansl-Schmuckler), IndexedDB song/loop history, and local `.mp3`/`.wav` backing track sync.
+
+## Keyboard Shortcuts
+
+Press `?` anywhere in the studio to toggle the shortcuts overlay. Shortcuts are automatically ignored when typing inside inputs or selects.
+
+| Key       | Action                                               |
+| --------- | ---------------------------------------------------- |
+| `Space`   | Play / Pause                                         |
+| `←` / `→` | Previous / Next measure                              |
+| `[` / `]` | Set Loop A (start) / Loop B (end) at current measure |
+| `L`       | Toggle Clip / Loop A–B on or off                     |
+| `-` / `+` | Decrease / Increase playback speed by 5%             |
+| `M`       | Toggle Metronome click                               |
+| `C`       | Show / Hide Chord diagram overlay                    |
+| `F`       | Toggle Fullscreen Practice Mode                      |
+| `?`       | Open / Close keyboard shortcuts modal                |
+| `Esc`     | Close modal / Exit Practice Mode                     |
 
 ## Local Development
 
@@ -17,10 +39,19 @@ npm install
 npm run dev
 ```
 
-## Build & Verify
+## Verification & Testing
 
 ```bash
+npm run format:check
 npm run typecheck
 npm run lint
+npm test
 npm run build
 ```
+
+## Third-Party Assets & Licenses
+
+- **Red Stratocaster 3D Model (`public/models/strat-red.glb`):** Generic Strat Electric Guitar 3D asset (Meshopt + WebP optimized for web delivery).
+- **Bravura Music Font (`public/font/Bravura.woff2`):** Licensed under the [SIL Open Font License 1.1](public/font/Bravura-OFL.txt) by Steinberg Media Technologies GmbH.
+- **GeneralUser GS (`public/soundfont/default.sf3`):** GeneralUser GS v2.0.3 by S. Christian Collins — free for private and commercial music/software projects ([License](public/soundfont/default-LICENSE.txt)).
+- **Sonivox GM (`public/soundfont/sonivox.sf3`):** Copyright (c) 2004–2006 Sonic Network Inc., licensed under the [Apache License 2.0](public/soundfont/sonivox-LICENSE.txt).
