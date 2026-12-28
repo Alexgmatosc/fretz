@@ -71,44 +71,35 @@ function applyDynamicBackdropStyles(
   if (!container) return p;
 
   const angle = Math.round(128 + Math.sin(phase * 0.35) * 18);
-  const children = container.children;
-  const baseEl = children[0] as HTMLElement | undefined;
-  const orbA = children[1] as HTMLElement | undefined;
-  const orbB = children[2] as HTMLElement | undefined;
-  const orbC = children[3] as HTMLElement | undefined;
+  const lightLayer = container.children[0] as HTMLElement | undefined;
 
-  if (baseEl) {
-    baseEl.style.background = `linear-gradient(${angle}deg, ${rgbCss(p.baseStart)} 0%, ${rgbCss(p.baseEnd)} 100%)`;
-  }
+  if (lightLayer) {
+    const travel = 12 + intensity * 16;
+    const breath = 6 + intensity * 10;
 
-  const travel = 10 + intensity * 14;
-  const breath = 0.06 + intensity * 0.1;
-  const orbOpacityA = 0.36 + intensity * 0.24;
-  const orbOpacityB = 0.3 + intensity * 0.22;
-  const orbOpacityC = 0.26 + intensity * 0.2;
+    // Smoothly drifting volumetric light centers (% of viewport, zero inner box edges!)
+    const ax = (24 + Math.sin(phase * 0.72) * travel).toFixed(1);
+    const ay = (28 + Math.cos(phase * 0.54) * (travel * 0.85)).toFixed(1);
+    const ar = (52 + Math.sin(phase * 1.1) * breath).toFixed(1);
 
-  if (orbA) {
-    const x = Math.sin(phase * 0.72) * travel;
-    const y = Math.cos(phase * 0.54) * (travel * 0.8);
-    const s = 1 + Math.sin(phase * 1.1) * breath;
-    orbA.style.background = `radial-gradient(circle, ${rgbCss(p.orbA, orbOpacityA)} 0%, ${rgbCss(p.orbA, orbOpacityA * 0.36)} 44%, transparent 72%)`;
-    orbA.style.transform = `translate3d(${x.toFixed(1)}%, ${y.toFixed(1)}%, 0) scale(${s.toFixed(3)})`;
-  }
+    const bx = (76 + Math.cos(phase * 0.61 + 1.9) * travel).toFixed(1);
+    const by = (72 + Math.sin(phase * 0.83 + 0.8) * (travel * 0.85)).toFixed(1);
+    const br = (54 + Math.cos(phase * 1.35 + 1.1) * breath).toFixed(1);
 
-  if (orbB) {
-    const x = Math.cos(phase * 0.61 + 1.9) * travel;
-    const y = Math.sin(phase * 0.83 + 0.8) * (travel * 0.85);
-    const s = 1 + Math.cos(phase * 1.35 + 1.1) * breath;
-    orbB.style.background = `radial-gradient(circle, ${rgbCss(p.orbB, orbOpacityB)} 0%, ${rgbCss(p.orbB, orbOpacityB * 0.34)} 45%, transparent 72%)`;
-    orbB.style.transform = `translate3d(${x.toFixed(1)}%, ${y.toFixed(1)}%, 0) scale(${s.toFixed(3)})`;
-  }
+    const cx = (52 + Math.sin(phase * 0.91 + 3.7) * (travel * 0.95)).toFixed(1);
+    const cy = (46 + Math.cos(phase * 0.67 + 2.4) * (travel * 0.8)).toFixed(1);
+    const cr = (48 + Math.sin(phase * 1.65 + 2.2) * breath).toFixed(1);
 
-  if (orbC) {
-    const x = Math.sin(phase * 0.91 + 3.7) * (travel * 0.9);
-    const y = Math.cos(phase * 0.67 + 2.4) * (travel * 0.75);
-    const s = 1 + Math.sin(phase * 1.65 + 2.2) * breath;
-    orbC.style.background = `radial-gradient(circle, ${rgbCss(p.orbC, orbOpacityC)} 0%, ${rgbCss(p.orbC, orbOpacityC * 0.32)} 44%, transparent 72%)`;
-    orbC.style.transform = `translate3d(${x.toFixed(1)}%, ${y.toFixed(1)}%, 0) scale(${s.toFixed(3)})`;
+    const opA = 0.44 + intensity * 0.24;
+    const opB = 0.38 + intensity * 0.22;
+    const opC = 0.3 + intensity * 0.2;
+
+    lightLayer.style.background = [
+      `radial-gradient(${ar}% ${ar}% at ${ax}% ${ay}%, ${rgbCss(p.orbA, opA)} 0%, ${rgbCss(p.orbA, opA * 0.45)} 34%, ${rgbCss(p.orbA, opA * 0.12)} 62%, transparent 100%)`,
+      `radial-gradient(${br}% ${br}% at ${bx}% ${by}%, ${rgbCss(p.orbB, opB)} 0%, ${rgbCss(p.orbB, opB * 0.42)} 36%, ${rgbCss(p.orbB, opB * 0.1)} 64%, transparent 100%)`,
+      `radial-gradient(${cr}% ${cr}% at ${cx}% ${cy}%, ${rgbCss(p.orbC, opC)} 0%, ${rgbCss(p.orbC, opC * 0.38)} 35%, ${rgbCss(p.orbC, opC * 0.08)} 62%, transparent 100%)`,
+      `linear-gradient(${angle}deg, ${rgbCss(p.baseStart)} 0%, ${rgbCss(p.baseEnd)} 100%)`,
+    ].join(', ');
   }
 
   return p;
@@ -665,33 +656,18 @@ export function FretboardScene({
             <div
               ref={backdropContainerRef}
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
+              className="pointer-events-none absolute inset-0 z-0 overflow-hidden bg-[#071124]"
             >
+              {/* Single full-bleed multi-gradient light field + heavy blur so edges never clip */}
               <div
-                className="absolute inset-0"
+                className="absolute -inset-[18%] scale-110 blur-[72px] will-change-[background]"
                 style={{
-                  background: 'linear-gradient(128deg, rgb(7, 17, 36) 0%, rgb(12, 32, 54) 100%)',
-                }}
-              />
-              <div
-                className="absolute -top-1/3 -left-1/4 h-[95%] w-[85%] will-change-transform"
-                style={{
-                  background:
-                    'radial-gradient(circle, rgba(14, 165, 233, 0.36) 0%, rgba(14, 165, 233, 0.13) 44%, transparent 72%)',
-                }}
-              />
-              <div
-                className="absolute -right-1/4 -bottom-1/3 h-[95%] w-[85%] will-change-transform"
-                style={{
-                  background:
-                    'radial-gradient(circle, rgba(20, 184, 166, 0.3) 0%, rgba(20, 184, 166, 0.1) 45%, transparent 72%)',
-                }}
-              />
-              <div
-                className="absolute top-[10%] left-[22%] h-[85%] w-[75%] will-change-transform"
-                style={{
-                  background:
-                    'radial-gradient(circle, rgba(79, 70, 229, 0.26) 0%, rgba(79, 70, 229, 0.08) 44%, transparent 72%)',
+                  background: [
+                    'radial-gradient(52% 52% at 24% 28%, rgba(14, 165, 233, 0.44) 0%, rgba(14, 165, 233, 0.2) 34%, rgba(14, 165, 233, 0.05) 62%, transparent 100%)',
+                    'radial-gradient(54% 54% at 76% 72%, rgba(20, 184, 166, 0.38) 0%, rgba(20, 184, 166, 0.16) 36%, rgba(20, 184, 166, 0.04) 64%, transparent 100%)',
+                    'radial-gradient(48% 48% at 52% 46%, rgba(79, 70, 229, 0.3) 0%, rgba(79, 70, 229, 0.11) 35%, rgba(79, 70, 229, 0.02) 62%, transparent 100%)',
+                    'linear-gradient(128deg, rgb(7, 17, 36) 0%, rgb(12, 32, 54) 100%)',
+                  ].join(', '),
                 }}
               />
               {/* Soft studio vignette to keep strings and fret markers high-contrast */}
@@ -699,7 +675,7 @@ export function FretboardScene({
                 className="absolute inset-0"
                 style={{
                   background:
-                    'radial-gradient(ellipse at center, transparent 42%, rgba(5, 6, 10, 0.62) 100%)',
+                    'radial-gradient(ellipse at center, transparent 42%, rgba(5, 6, 10, 0.58) 100%)',
                 }}
               />
             </div>
