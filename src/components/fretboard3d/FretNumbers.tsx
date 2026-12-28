@@ -32,10 +32,12 @@ export function FretNumbers({
   const fretGroupRefs = useRef<Array<THREE.Group | null>>([]);
   const fretTextRefs = useRef<Array<TroikaTextLike | null>>([]);
   const fretGlowRefs = useRef<Array<THREE.MeshBasicMaterial | null>>([]);
+  const activeFretsRef = useRef<Set<number>>(new Set());
   const frets = useMemo(() => Array.from({ length: TOTAL_FRETS }, (_, i) => i + 1), []);
 
   useFrame((_, delta) => {
-    const activeFrets = new Set<number>();
+    const activeFrets = activeFretsRef.current;
+    activeFrets.clear();
     for (const note of playbackRef.activeNotes) {
       activeFrets.add(note.fret);
     }
