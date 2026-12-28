@@ -1,0 +1,343 @@
+import type { MeasureInfo } from '../engine/types';
+import { sampleDifficultyBgColor } from '../music/DifficultyAnalyzer';
+
+export type ExportAspectRatio = '9:16' | '16:9';
+export type ExportRangeMode = 'full' | 'loop' | 'custom';
+export type ExportBackgroundPresetId =
+  'dynamic' | 'midnight' | 'crimson' | 'amber' | 'pitch' | 'custom';
+
+export interface ExportDimensions {
+  width: number;
+  height: number;
+}
+
+export const EXPORT_DIMENSIONS: Record<ExportAspectRatio, ExportDimensions> = {
+  '9:16': { width: 1080, height: 1920 },
+  '16:9': { width: 1920, height: 1080 },
+};
+
+export interface ExportBackgroundPreset {
+  id: Exclude<ExportBackgroundPresetId, 'custom'>;
+  label: string;
+  topColor: string;
+  midColor: string;
+  bottomColor: string;
+  accentGlow: string;
+}
+
+export const EXPORT_BACKGROUND_PRESETS: ExportBackgroundPreset[] = [
+  {
+    id: 'dynamic',
+    label: 'Dynamic (#19)',
+    topColor: '#101824',
+    midColor: '#1e162c',
+    bottomColor: '#0c0d12',
+    accentGlow: '#a855f7',
+  },
+  {
+    id: 'midnight',
+    label: 'Studio Midnight',
+    topColor: '#0f172a',
+    midColor: '#131b2e',
+    bottomColor: '#090b10',
+    accentGlow: '#38bdf8',
+  },
+  {
+    id: 'crimson',
+    label: 'Crimson Stage',
+    topColor: '#2d0f24',
+    midColor: '#451226',
+    bottomColor: '#120912',
+    accentGlow: '#fb7185',
+  },
+  {
+    id: 'amber',
+    label: 'Warm Studio',
+    topColor: '#271a11',
+    midColor: '#362214',
+    bottomColor: '#110d0a',
+    accentGlow: '#f59e0b',
+  },
+  {
+    id: 'pitch',
+    label: 'Pitch Black',
+    topColor: '#090a0d',
+    midColor: '#0d0f14',
+    bottomColor: '#060709',
+    accentGlow: '#64748b',
+  },
+];
+
+export interface ResolvedExportRange {
+  startMeasure: number;
+  endMeasure: number;
+  startMs: number;
+  endMs: number;
+  durationMs: number;
+}
+
+/**
+ * Resolves a safe, clamped export measure & millisecond range for full song, A-B loop, or custom bars.
+ */
+export function resolveExportRange(
+  measures: MeasureInfo[],
+  mode: ExportRangeMode,
+  customStartMeasure: number,
+  customEndMeasure: number,
+  loopStartMeasure: number | null,
+  loopEndMeasure: number | null,
+): ResolvedExportRange | null {
+  if (measures.length === 0) return null;
+  const maxIdx = measures.length - 1;
+
+  let rawStart = 0;
+  let rawEnd = maxIdx;
+
+  if (mode === 'loop' && loopStartMeasure !== null && loopEndMeasure !== null) {
+    rawStart = loopStartMeasure;
+    rawEnd = loopEndMeasure;
+  } else if (mode === 'custom') {
+    rawStart = customStartMeasure;
+    rawEnd = customEndMeasure;
+  }
+
+  const clampedA = Math.max(0, Math.min(maxIdx, Math.round(rawStart)));
+  const clampedB = Math.max(0, Math.min(maxIdx, Math.round(rawEnd)));
+  const startMeasure = Math.min(clampedA, clampedB);
+  const endMeasure = Math.max(clampedA, clampedB);
+
+  const startMs = measures[startMeasure]?.startMs ?? 0;
+  const endMs = measures[endMeasure]?.endMs ?? startMs;
+  const durationMs = Math.max(0, endMs - startMs);
+
+  return {
+    startMeasure,
+    endMeasure,
+    startMs,
+    endMs,
+    durationMs,
+  };
+}
+
+const PREFERRED_MIME_TYPES = [
+  'video/webm;codecs=vp9,opus',
+  'video/webm;codecs=vp8,opus',
+  'video/webm;codecs=vp9',
+  'video/webm',
+  'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+  'video/mp4',
+] as const;
+
+export function pickSupportedMimeType(isTypeSupported?: (mime: string) => boolean): string {
+  const checker =
+    isTypeSupported ??
+    (typeof MediaRecorder !== 'undefined' && typeof MediaRecorder.isTypeSupported === 'function'
+      ? (m: string) => MediaRecorder.isTypeSupported(m)
+      : null);
+
+  if (!checker) return 'video/webm';
+
+  for (const candidate of PREFERRED_MIME_TYPES) {
+    if (checker(candidate)) {
+      return candidate;
+    }
+  }
+  return 'video/webm';
+}
+
+export function buildExportFileName(
+  title: string,
+  aspectRatio: ExportAspectRatio,
+  mimeType: string,
+): string {
+  const slug =
+    title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48) || 'fretz-clip';
+  const ratioTag = aspectRatio === '9:16' ? '9x16' : '16x9';
+  const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
+  return `${slug}-${ratioTag}.${ext}`;
+}
+
+export interface CompositorOptions {
+  aspectRatio: ExportAspectRatio;
+  backgroundPreset: ExportBackgroundPresetId;
+  customImage: HTMLImageElement | null;
+  backgroundBlurPx: number;
+  vignetteStrength: number; // 0..1
+  showTab: boolean;
+  showHeader: boolean;
+  showWatermark: boolean;
+  title: string;
+  artist: string;
+  trackName: string;
+  difficultyIntensity: number; // 0..1
+}
+
+const rgbScratch = { r: 0, g: 0, b: 0 };
+
+/**
+ * Draws a single composited studio frame onto the offscreen export canvas (1080x1920 or 1920x1080).
+ * Combines background (dynamic/preset/custom image), 3D WebGL stage, 2D scrolling tab, and branding.
+ */
+export function drawCompositedStudioFrame(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  webglCanvas: HTMLCanvasElement,
+  tabCanvas: HTMLCanvasElement | null,
+  options: CompositorOptions,
+): void {
+  const isVertical = options.aspectRatio === '9:16';
+
+  // 1. Studio background layer
+  if (options.backgroundPreset === 'custom' && options.customImage) {
+    ctx.save();
+    if (options.backgroundBlurPx > 0) {
+      ctx.filter = `blur(${options.backgroundBlurPx}px)`;
+    }
+    const img = options.customImage;
+    const scale = Math.max(width / Math.max(1, img.width), height / Math.max(1, img.height));
+    const drawW = img.width * scale;
+    const drawH = img.height * scale;
+    ctx.drawImage(img, (width - drawW) * 0.5, (height - drawH) * 0.5, drawW, drawH);
+    ctx.restore();
+
+    // Subtle dark scrim to preserve string/fret readability
+    ctx.fillStyle = 'rgba(8, 10, 14, 0.45)';
+    ctx.fillRect(0, 0, width, height);
+  } else {
+    const preset =
+      EXPORT_BACKGROUND_PRESETS.find((p) => p.id === options.backgroundPreset) ??
+      EXPORT_BACKGROUND_PRESETS[0]!;
+
+    const grad = ctx.createLinearGradient(0, 0, width * 0.4, height);
+    if (options.backgroundPreset === 'dynamic') {
+      const rgb = sampleDifficultyBgColor(options.difficultyIntensity, rgbScratch);
+      const r = Math.round(rgb.r);
+      const g = Math.round(rgb.g);
+      const b = Math.round(rgb.b);
+      grad.addColorStop(
+        0,
+        `rgb(${Math.min(255, r + 14)}, ${Math.min(255, g + 10)}, ${Math.min(255, b + 16)})`,
+      );
+      grad.addColorStop(0.55, `rgb(${r}, ${g}, ${b})`);
+      grad.addColorStop(1, '#090a0f');
+    } else {
+      grad.addColorStop(0, preset.topColor);
+      grad.addColorStop(0.55, preset.midColor);
+      grad.addColorStop(1, preset.bottomColor);
+    }
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
+  }
+
+  // 2. 3D WebGL stage layer (cover-fit into frame)
+  if (webglCanvas.width > 0 && webglCanvas.height > 0) {
+    const srcAspect = webglCanvas.width / webglCanvas.height;
+    const dstAspect = width / height;
+    let sx = 0;
+    let sy = 0;
+    let sw = webglCanvas.width;
+    let sh = webglCanvas.height;
+    if (srcAspect > dstAspect) {
+      sw = webglCanvas.height * dstAspect;
+      sx = (webglCanvas.width - sw) * 0.5;
+    } else {
+      sh = webglCanvas.width / dstAspect;
+      sy = (webglCanvas.height - sh) * 0.5;
+    }
+    ctx.drawImage(webglCanvas, sx, sy, sw, sh, 0, 0, width, height);
+  }
+
+  // 3. Soft studio vignette
+  if (options.vignetteStrength > 0.01) {
+    const rad = Math.hypot(width, height) * 0.62;
+    const vig = ctx.createRadialGradient(
+      width * 0.5,
+      height * 0.52,
+      rad * 0.35,
+      width * 0.5,
+      height * 0.52,
+      rad,
+    );
+    vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    vig.addColorStop(1, `rgba(4, 5, 8, ${Math.min(0.85, options.vignetteStrength * 0.72)})`);
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, width, height);
+  }
+
+  // 4. Optional top header (Title + Artist)
+  const padX = isVertical ? 54 : 64;
+  let nextTopY = isVertical ? 76 : 44;
+
+  if (options.showHeader && options.title) {
+    ctx.save();
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+    ctx.font = `700 ${isVertical ? 42 : 34}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
+    ctx.fillText(options.title, padX, nextTopY, width - padX * 2);
+
+    const sub = [options.artist, options.trackName].filter(Boolean).join(' · ');
+    if (sub) {
+      ctx.fillStyle = 'rgba(203, 213, 225, 0.78)';
+      ctx.font = `500 ${isVertical ? 24 : 20}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
+      ctx.fillText(sub, padX, nextTopY + (isVertical ? 52 : 42), width - padX * 2);
+    }
+    ctx.restore();
+    nextTopY += isVertical ? 112 : 84;
+  }
+
+  // 5. Optional 2D Scrolling Tablature panel
+  if (options.showTab && tabCanvas && tabCanvas.width > 0 && tabCanvas.height > 0) {
+    const tabW = width - padX * 2;
+    const tabH = isVertical ? 245 : 186;
+    const radius = 22;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(padX, nextTopY, tabW, tabH, radius);
+    ctx.clip();
+    ctx.fillStyle = 'rgba(13, 15, 20, 0.84)';
+    ctx.fillRect(padX, nextTopY, tabW, tabH);
+    ctx.drawImage(tabCanvas, padX, nextTopY, tabW, tabH);
+    ctx.restore();
+
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(padX, nextTopY, tabW, tabH, radius);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 6. Subtle Fretz 3D watermark badge
+  if (options.showWatermark) {
+    ctx.save();
+    const label = 'FRETZ 3D';
+    ctx.font = `700 ${isVertical ? 22 : 18}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    const metrics = ctx.measureText(label);
+    const pillW = metrics.width + 32;
+    const pillH = isVertical ? 44 : 36;
+    const pillX = width - padX - pillW;
+    const pillY = height - (isVertical ? 82 : 52) - pillH;
+
+    ctx.fillStyle = 'rgba(12, 14, 19, 0.68)';
+    ctx.beginPath();
+    ctx.roundRect(pillX, pillY, pillW, pillH, 12);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.86)';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, pillX + pillW * 0.5, pillY + pillH * 0.5 + 1);
+    ctx.restore();
+  }
+}

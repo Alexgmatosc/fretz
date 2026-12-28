@@ -63,6 +63,7 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
   const [targetFps, setTargetFps] = useState<30 | 60>(30);
   const [practiceMode, setPracticeMode] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [exportStudioOpen, setExportStudioOpen] = useState(false);
 
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [songHistory, setSongHistory] = useState<SavedSongSummary[]>([]);
@@ -859,6 +860,10 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     audioSyncRef.current?.stop();
   }, []);
 
+  const handleCaptureAudioStream = useCallback(() => {
+    return bridgeRef.current?.captureAudioStream() ?? null;
+  }, []);
+
   const dismissError = useCallback(() => {
     useAppStore.getState().setError(null);
   }, []);
@@ -892,6 +897,8 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     practiceMode,
     shortcutsOpen,
     setShortcutsOpen,
+    exportStudioOpen,
+    setExportStudioOpen,
     libraryOpen,
     setLibraryOpen,
     songHistory,
@@ -956,6 +963,7 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     handlePlayPause,
     handleToggleFallbackSynth,
     handleStop,
+    handleCaptureAudioStream,
     dismissError,
     openLibraryDrawer,
   };
