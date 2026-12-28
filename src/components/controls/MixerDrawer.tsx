@@ -1,7 +1,19 @@
 import { useRef } from 'react';
-import { Layers, Minus, Music2, Plus, RotateCcw, Upload, Volume2, VolumeX, X } from 'lucide-react';
+import {
+  ArrowUpDown,
+  Layers,
+  Minus,
+  Music2,
+  Plus,
+  RotateCcw,
+  Upload,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
 import { ACCEPTED_SOUNDFONT_EXTENSIONS, BUILT_IN_SOUNDFONTS } from '../../core/engine/soundFonts';
 import { formatTuningSummary } from '../../core/music/TuningHelper';
+import { getTuningPresetsForTrack, type TuningMode } from '../../core/music/TuningRemapper';
 import { useAppStore } from '../../store/useAppStore';
 
 interface MixerDrawerProps {
@@ -10,6 +22,7 @@ interface MixerDrawerProps {
   onToggleSolo: (trackIndex: number, isSolo: boolean) => void;
   onVolumeChange: (trackIndex: number, volume: number) => void;
   onTransposeChange: (semitones: number) => void;
+  onTuningChange: (presetId: string | null, mode: TuningMode) => void;
   onSelectBuiltInSoundFont: (soundFontId: string) => void;
   onLoadCustomSoundFont: (file: File, append: boolean) => void;
   onResetSoundFontLayers: () => void;
@@ -21,6 +34,7 @@ export function MixerDrawer({
   onToggleSolo,
   onVolumeChange,
   onTransposeChange,
+  onTuningChange,
   onSelectBuiltInSoundFont,
   onLoadCustomSoundFont,
   onResetSoundFontLayers,
@@ -34,6 +48,9 @@ export function MixerDrawer({
   const selectedTrackIndex = useAppStore((s) => s.selectedTrackIndex);
   const noteCountByTrack = useAppStore((s) => s.noteCountByTrack);
   const transposeSemitones = useAppStore((s) => s.transposeSemitones);
+  const tuningMode = useAppStore((s) => s.tuningMode);
+  const targetTuningPresetId = useAppStore((s) => s.targetTuningPresetId);
+  const octaveShiftedCount = useAppStore((s) => s.octaveShiftedCount);
   const activeSoundFontId = useAppStore((s) => s.activeSoundFontId);
   const activeSoundFontLabel = useAppStore((s) => s.activeSoundFontLabel);
   const soundFontReady = useAppStore((s) => s.soundFontReady);
@@ -198,34 +215,151 @@ export function MixerDrawer({
             </p>
           </div>
 
-          {/* Pitch Shift / Transpose */}
-          <div className="border-b border-white/10 bg-[#1c1e23]/40 px-5 py-3.5">
+          {/* Tuning Interpolation & Pitch Shift */}
+          <div className="border-b border-white/10 bg-[#1c1e23]/40 px-5 py-4 space-y-3">
             <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5">
+                <ArrowUpDown className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
+                <span className="text-xs font-semibold tracking-wider text-neutral-200 uppercase">
+                  Tuning &amp; Pitch Interpolation
+                </span>
+              </div>
+              {tuningMode !== 'original' && (
+                <button
+                  type="button"
+                  onClick={() => onTuningChange(null, 'original')}
+                  className="inline-flex items-center gap-1 text-[10px] text-neutral-400 hover:text-white"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>Reset</span>
+                </button>
+              )}
+            </div>
+
+            {tracks.length > 0 &&
+              (() => {
+                const activeTrack = tracks.find((t) => t.index === selectedTrackIndex);
+                const isBass = activeTrack?.instrument === 'Bass';
+                const presets = getTuningPresetsForTrack(Boolean(isBass));
+                const origLabel = activeTrack
+                  ? formatTuningSummary(activeTrack.tuning, activeTrack.stringCount)
+                  : 'E A D G B e';
+
+                return (
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-neutral-400">Song Original Tuning</span>
+                      <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-neutral-200">
+                        {origLabel}
+                      </span>
+                    </div>
+
+                    {/* Target Tuning Dropdown */}
+                    <div className="flex items-center gap-2">
+                      <label
+                        htmlFor="target-tuning-select"
+                        className="shrink-0 text-[11px] text-neutral-400"
+                      >
+                        My Guitar:
+                      </label>
+                      <select
+                        id="target-tuning-select"
+                        value={targetTuningPresetId ?? '__original__'}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val === '__original__') {
+                            onTuningChange(null, 'original');
+                          } else {
+                            const nextMode: TuningMode =
+                              tuningMode === 'original' ? 'remap-frets' : tuningMode;
+                            onTuningChange(val, nextMode);
+                          }
+                        }}
+                        className="min-w-0 flex-1 rounded-lg border border-white/12 bg-[#141518] px-2.5 py-1.5 text-xs font-medium text-white focus:border-sky-400 focus:outline-none"
+                      >
+                        <option value="__original__">Original ({origLabel})</option>
+                        {presets.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* 2-Mode Segmented Control when a target tuning is selected */}
+                    {targetTuningPresetId && (
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          aria-pressed={tuningMode === 'shift-pitch'}
+                          onClick={() => onTuningChange(targetTuningPresetId, 'shift-pitch')}
+                          className={`rounded-xl border px-2.5 py-2 text-left transition ${
+                            tuningMode === 'shift-pitch'
+                              ? 'border-amber-400/60 bg-amber-500/15 text-amber-100'
+                              : 'border-white/10 bg-[#141518] text-neutral-400 hover:text-neutral-200'
+                          }`}
+                        >
+                          <div className="text-[11px] font-semibold">Same Frets · Shift Pitch</div>
+                          <div className="mt-0.5 text-[10px] opacity-80">
+                            Mismas posiciones, cambia el tono del audio
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          aria-pressed={tuningMode === 'remap-frets'}
+                          onClick={() => onTuningChange(targetTuningPresetId, 'remap-frets')}
+                          className={`rounded-xl border px-2.5 py-2 text-left transition ${
+                            tuningMode === 'remap-frets'
+                              ? 'border-sky-400/60 bg-sky-500/15 text-sky-100'
+                              : 'border-white/10 bg-[#141518] text-neutral-400 hover:text-neutral-200'
+                          }`}
+                        >
+                          <div className="text-[11px] font-semibold">Original Pitch · Remap</div>
+                          <div className="mt-0.5 text-[10px] opacity-80">
+                            Sonido original, recalcula trastes (+1 oct si falta)
+                          </div>
+                        </button>
+                      </div>
+                    )}
+
+                    {tuningMode === 'remap-frets' && (
+                      <div className="rounded-lg border border-sky-400/30 bg-sky-500/10 px-2.5 py-1.5 text-[11px] text-sky-200">
+                        Frets remapped to target tuning
+                        {octaveShiftedCount > 0
+                          ? ` · ${octaveShiftedCount} out-of-range notes shifted +1 oct`
+                          : ' · all notes fit natively'}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+            {/* Fine Manual Pitch Shift (±12 st) */}
+            <div className="flex items-center justify-between border-t border-white/8 pt-2.5">
               <div>
-                <div className="text-xs font-semibold tracking-wider text-neutral-200 uppercase">
-                  Pitch Shift / Transpose
+                <div className="text-[11px] font-medium text-neutral-300">
+                  Manual Audio Pitch Shift
                 </div>
-                <div className="text-[11px] text-neutral-400">
-                  Practice Eb / D Standard without retuning (±6 st)
-                </div>
+                <div className="text-[10px] text-neutral-500">Fine-tune audio pitch (±12 st)</div>
               </div>
 
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  disabled={transposeSemitones <= -6 || tracks.length === 0}
+                  disabled={transposeSemitones <= -12 || tracks.length === 0}
                   onClick={() => onTransposeChange(transposeSemitones - 1)}
                   aria-label="Transpose down one semitone"
                   className="rounded-lg border border-white/12 bg-white/5 p-1.5 text-neutral-200 hover:bg-white/10 disabled:opacity-40"
                 >
                   <Minus className="h-3.5 w-3.5" />
                 </button>
-                <span className="w-12 text-center font-mono text-sm font-semibold text-sky-300">
+                <span className="w-12 text-center font-mono text-xs font-semibold text-sky-300">
                   {transposeSemitones > 0 ? `+${transposeSemitones}` : transposeSemitones} st
                 </span>
                 <button
                   type="button"
-                  disabled={transposeSemitones >= 6 || tracks.length === 0}
+                  disabled={transposeSemitones >= 12 || tracks.length === 0}
                   onClick={() => onTransposeChange(transposeSemitones + 1)}
                   aria-label="Transpose up one semitone"
                   className="rounded-lg border border-white/12 bg-white/5 p-1.5 text-neutral-200 hover:bg-white/10 disabled:opacity-40"

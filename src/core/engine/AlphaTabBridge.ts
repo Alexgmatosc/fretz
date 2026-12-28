@@ -299,7 +299,11 @@ export class AlphaTabBridge {
   private readonly lookAheadMs: number;
 
   private loadedData: LoadedScoreData | null = null;
+  private notesOverrideByTrack: Record<number, NoteEvent[] | null> = {};
   private selectedTrackIndex = 0;
+  private lastPositionMs = 0;
+  private lastPositionEndMs = 0;
+  private lastPositionEndTick = 0;
   private lastEmittedMeasure = -1;
   private lastEmittedChordKey = '';
   private lastTick = 0;
@@ -329,6 +333,7 @@ export class AlphaTabBridge {
 
       const normalized = normalizeScore(score);
       this.loadedData = normalized;
+      this.notesOverrideByTrack = {};
       this.selectedTrackIndex = 0;
       this.lastEmittedMeasure = -1;
       this.lastEmittedChordKey = '';
@@ -402,6 +407,10 @@ export class AlphaTabBridge {
       return;
     }
 
+    this.lastPositionMs = currentMs;
+    this.lastPositionEndMs = endMs;
+    this.lastPositionEndTick = endTick;
+
     const currentMeasure = findMeasureAtMs(currentMs, data.measureStartMs);
     if (currentMeasure !== this.lastEmittedMeasure) {
       this.lastEmittedMeasure = currentMeasure;
@@ -421,7 +430,10 @@ export class AlphaTabBridge {
       data.measures[currentMeasure],
     );
 
-    const trackNotes = data.notesByTrack[this.selectedTrackIndex] ?? [];
+    const trackNotes =
+      this.notesOverrideByTrack[this.selectedTrackIndex] ??
+      data.notesByTrack[this.selectedTrackIndex] ??
+      [];
     const { activeNotes, upcomingNotes } = queryNoteWindow(trackNotes, currentMs, this.lookAheadMs);
 
     this.callbacks.onPositionTick?.({
@@ -503,10 +515,22 @@ export class AlphaTabBridge {
   }
 
   public setTranspose(semitones: number): void {
-    const clamped = Math.max(-6, Math.min(6, Math.round(semitones)));
+    const clamped = Math.max(-12, Math.min(12, Math.round(semitones)));
     const tracks = this.api.score?.tracks;
     if (tracks && tracks.length > 0) {
       this.api.changeTrackTranspositionPitch(tracks, clamped);
+    }
+  }
+
+  public setTrackNotesOverride(trackIndex: number, notes: NoteEvent[] | null): void {
+    this.notesOverrideByTrack[trackIndex] = notes;
+    if (trackIndex === this.selectedTrackIndex && this.loadedData) {
+      this.emitPositionSnapshot(
+        this.lastPositionMs,
+        this.lastTick,
+        this.lastPositionEndMs || this.loadedData.metadata.durationMs,
+        this.lastPositionEndTick,
+      );
     }
   }
 

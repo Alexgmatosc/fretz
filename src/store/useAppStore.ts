@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { DEFAULT_SOUNDFONT } from '../core/engine/soundFonts';
+import type { TuningMode } from '../core/music/TuningRemapper';
 import type {
   ChordEvent,
   MeasureInfo,
@@ -26,11 +27,16 @@ interface AppState {
   currentChord: ChordEvent | null; // discrete updates only (on chord change)
   noteCountByTrack: Record<number, number>;
 
-  // Practice suite (v0.2.0)
+  // Practice suite (v0.2.0) + Tuning Interpolation
   playbackSpeed: number; // 0.25 - 1.50
   metronomeEnabled: boolean;
   countInEnabled: boolean;
-  transposeSemitones: number; // -6 to +6
+  transposeSemitones: number; // -12 to +12
+  tuningMode: TuningMode;
+  targetTuningPresetId: string | null;
+  effectiveTuning: number[] | null;
+  effectiveStringCount: number | null;
+  octaveShiftedCount: number;
   loopStartMeasure: number | null;
   loopEndMeasure: number | null;
   speedTrainer: SpeedTrainerConfig;
@@ -64,6 +70,13 @@ interface AppState {
   setMetronomeEnabled: (enabled: boolean) => void;
   setCountInEnabled: (enabled: boolean) => void;
   setTransposeSemitones: (semitones: number) => void;
+  setTuningAdaptation: (patch: {
+    tuningMode: TuningMode;
+    targetTuningPresetId: string | null;
+    effectiveTuning: number[] | null;
+    effectiveStringCount: number | null;
+    octaveShiftedCount: number;
+  }) => void;
   setLoopRange: (startMeasure: number | null, endMeasure: number | null) => void;
   updateSpeedTrainer: (patch: Partial<SpeedTrainerConfig>) => void;
   setMixerOpen: (open: boolean) => void;
@@ -101,6 +114,11 @@ export const useAppStore = create<AppState>((set) => ({
   metronomeEnabled: false,
   countInEnabled: false,
   transposeSemitones: 0,
+  tuningMode: 'original',
+  targetTuningPresetId: null,
+  effectiveTuning: null,
+  effectiveStringCount: null,
+  octaveShiftedCount: 0,
   loopStartMeasure: null,
   loopEndMeasure: null,
   speedTrainer: { ...DEFAULT_SPEED_TRAINER },
@@ -142,6 +160,11 @@ export const useAppStore = create<AppState>((set) => ({
       loopEndMeasure: null,
       playbackSpeed: 1.0,
       transposeSemitones: 0,
+      tuningMode: 'original',
+      targetTuningPresetId: null,
+      effectiveTuning: null,
+      effectiveStringCount: null,
+      octaveShiftedCount: 0,
       speedTrainer: { ...DEFAULT_SPEED_TRAINER },
       errorMessage: null,
       status: 'ready',
@@ -159,7 +182,8 @@ export const useAppStore = create<AppState>((set) => ({
   setMetronomeEnabled: (metronomeEnabled) => set({ metronomeEnabled }),
   setCountInEnabled: (countInEnabled) => set({ countInEnabled }),
   setTransposeSemitones: (transposeSemitones) =>
-    set({ transposeSemitones: Math.max(-6, Math.min(6, Math.round(transposeSemitones))) }),
+    set({ transposeSemitones: Math.max(-12, Math.min(12, Math.round(transposeSemitones))) }),
+  setTuningAdaptation: (patch) => set(patch),
   setLoopRange: (loopStartMeasure, loopEndMeasure) =>
     set((state) => ({
       loopStartMeasure,

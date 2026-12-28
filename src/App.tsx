@@ -24,6 +24,12 @@ import {
   isSupportedSoundFontFile,
 } from './core/engine/soundFonts';
 import {
+  computeTuningPitchShift,
+  findTuningPresetById,
+  remapNotesToTuning,
+  type TuningMode,
+} from './core/music/TuningRemapper';
+import {
   buildSongId,
   deleteSavedLoop,
   deleteSongFromHistory,
@@ -92,6 +98,8 @@ export default function App() {
   const metadata = useAppStore((s) => s.metadata);
   const tracks = useAppStore((s) => s.tracks);
   const selectedTrackIndex = useAppStore((s) => s.selectedTrackIndex);
+  const effectiveTuning = useAppStore((s) => s.effectiveTuning);
+  const effectiveStringCount = useAppStore((s) => s.effectiveStringCount);
   const currentChord = useAppStore((s) => s.currentChord);
   const showDiagnostics = useAppStore((s) => s.showDiagnostics);
   const setShowDiagnostics = useAppStore((s) => s.setShowDiagnostics);
@@ -518,17 +526,91 @@ export default function App() {
     playbackRef.selectedTrackIndex = trackIndex;
     const loaded = bridgeRef.current?.getLoadedScore();
     if (loaded) {
+      // Clear any previous track's tuning override on track switch
+      bridgeRef.current?.setTrackNotesOverride(trackIndex, null);
+      bridgeRef.current?.setTranspose(0);
+      useAppStore.getState().setTransposeSemitones(0);
+      useAppStore.getState().setTuningAdaptation({
+        tuningMode: 'original',
+        targetTuningPresetId: null,
+        effectiveTuning: null,
+        effectiveStringCount: null,
+        octaveShiftedCount: 0,
+      });
       setPlaybackTrackData(loaded.notesByTrack[trackIndex] ?? [], loaded.measures);
       const nextTrack = loaded.tracks.find((t) => t.index === trackIndex);
       if (nextTrack?.instrument === 'Bass') {
         setInstrumentModel('fender-pbass');
       } else {
-        // Guitar and any other non-bass instrument use guitar models
         setInstrumentModel((prev) => (prev === 'fender-pbass' ? 'strat-red-glb' : prev));
       }
     }
     useAppStore.getState().setSelectedTrackIndex(trackIndex);
     bridgeRef.current?.selectTrack(trackIndex);
+  }, []);
+
+  const handleTuningChange = useCallback((presetId: string | null, mode: TuningMode) => {
+    const bridge = bridgeRef.current;
+    const loaded = bridge?.getLoadedScore();
+    const state = useAppStore.getState();
+    const trackIdx = state.selectedTrackIndex;
+    const activeTrack = loaded?.tracks.find((t) => t.index === trackIdx);
+    if (!bridge || !loaded || !activeTrack) return;
+
+    const originalNotes = loaded.notesByTrack[trackIdx] ?? [];
+
+    if (!presetId || mode === 'original') {
+      bridge.setTrackNotesOverride(trackIdx, null);
+      bridge.setTranspose(0);
+      setPlaybackTrackData(originalNotes, loaded.measures);
+      state.setTransposeSemitones(0);
+      state.setTuningAdaptation({
+        tuningMode: 'original',
+        targetTuningPresetId: null,
+        effectiveTuning: null,
+        effectiveStringCount: null,
+        octaveShiftedCount: 0,
+      });
+      return;
+    }
+
+    const preset = findTuningPresetById(presetId);
+    if (!preset) return;
+
+    if (mode === 'shift-pitch') {
+      // Mode A: Keep original frets, shift audio pitch to match user's physical tuning
+      const deltaSemitones = computeTuningPitchShift(
+        activeTrack.tuning,
+        preset.tuning,
+        activeTrack.stringCount,
+      );
+      bridge.setTrackNotesOverride(trackIdx, null);
+      bridge.setTranspose(deltaSemitones);
+      setPlaybackTrackData(originalNotes, loaded.measures);
+      state.setTransposeSemitones(deltaSemitones);
+      state.setTuningAdaptation({
+        tuningMode: 'shift-pitch',
+        targetTuningPresetId: presetId,
+        effectiveTuning: preset.tuning,
+        effectiveStringCount: activeTrack.stringCount,
+        octaveShiftedCount: 0,
+      });
+      return;
+    }
+
+    // Mode B: Original audio pitch (0 st), mathematically remap all frets to target tuning (+1 oct if out of range)
+    const result = remapNotesToTuning(originalNotes, preset.tuning);
+    bridge.setTranspose(0);
+    bridge.setTrackNotesOverride(trackIdx, result.notes);
+    setPlaybackTrackData(result.notes, loaded.measures);
+    state.setTransposeSemitones(0);
+    state.setTuningAdaptation({
+      tuningMode: 'remap-frets',
+      targetTuningPresetId: presetId,
+      effectiveTuning: result.targetTuning,
+      effectiveStringCount: result.targetStringCount,
+      octaveShiftedCount: result.octaveShiftedCount,
+    });
   }, []);
 
   const handleToggleMute = useCallback((trackIndex: number, nextMuted: boolean) => {
@@ -613,8 +695,10 @@ export default function App() {
       ? 'bass'
       : 'guitar';
   const activeStringCount =
-    selectedTrack?.stringCount ?? (instrumentModel === 'fender-pbass' ? 4 : 6);
-  const activeTuning = selectedTrack?.tuning ?? [];
+    effectiveStringCount ??
+    selectedTrack?.stringCount ??
+    (instrumentModel === 'fender-pbass' ? 4 : 6);
+  const activeTuning = effectiveTuning ?? selectedTrack?.tuning ?? [];
   const canPlay = Boolean(metadata) && status !== 'loading';
 
   return (
@@ -949,6 +1033,7 @@ export default function App() {
         onToggleSolo={handleToggleSolo}
         onVolumeChange={handleVolumeChange}
         onTransposeChange={handleTransposeChange}
+        onTuningChange={handleTuningChange}
         onSelectBuiltInSoundFont={handleSelectBuiltInSoundFont}
         onLoadCustomSoundFont={handleLoadCustomSoundFont}
         onResetSoundFontLayers={handleResetSoundFontLayers}
