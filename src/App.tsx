@@ -13,6 +13,7 @@ import type { CameraPresetId, InstrumentModelId } from './components/fretboard3d
 import { MobileStudioShell } from './components/mobile/MobileStudioShell';
 import { ScrollingTabCanvas } from './components/tab2d/ScrollingTabCanvas';
 import { useIsMobile } from './hooks/useIsMobile';
+import { FallbackSynth } from './core/audio/FallbackSynth';
 import { AlphaTabBridge } from './core/engine/AlphaTabBridge';
 import {
   ACCEPTED_AUDIO_EXTENSIONS,
@@ -60,11 +61,13 @@ export default function App() {
   const alphaTabHostRef = useRef<HTMLDivElement>(null);
   const bridgeRef = useRef<AlphaTabBridge | null>(null);
   const audioSyncRef = useRef<AudioSyncEngine | null>(null);
+  const fallbackSynthRef = useRef<FallbackSynth | null>(null);
   const pendingFileBufferRef = useRef<{ fileName: string; buffer: ArrayBuffer } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const customSfInputRef = useRef<HTMLInputElement>(null);
 
   const isMobile = useIsMobile();
+  const [fallbackSynthEnabled, setFallbackSynthEnabled] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [instrumentModel, setInstrumentModel] = useState<InstrumentModelId>('strat-red-glb');
   const [cameraPreset, setCameraPreset] = useState<CameraPresetId>('focus');
@@ -119,6 +122,8 @@ export default function App() {
 
     const audioEngine = new AudioSyncEngine();
     audioSyncRef.current = audioEngine;
+    const fallbackSynth = new FallbackSynth();
+    fallbackSynthRef.current = fallbackSynth;
 
     const bridge = new AlphaTabBridge({
       container: host,
@@ -177,6 +182,9 @@ export default function App() {
           playbackRef.lastUpdatedAt = playbackRef.lastSyncPerfMs;
           useAppStore.getState().setStatus(isPlaying ? 'playing' : 'paused');
           audioSyncRef.current?.syncToSongMs(playbackRef.currentMs, isPlaying, true);
+          if (!isPlaying) {
+            fallbackSynthRef.current?.syncActiveNotes([], false);
+          }
         },
         onMeasureChange: (measureIndex) => {
           useAppStore.getState().setCurrentMeasure(measureIndex);
@@ -217,6 +225,7 @@ export default function App() {
           playbackRef.lastSyncPerfMs = performance.now();
           setPlaybackNotesSnapshot(snapshot.activeNotes, snapshot.upcomingNotes);
           audioSyncRef.current?.syncToSongMs(snapshot.currentMs, playbackRef.isPlaying, false);
+          fallbackSynthRef.current?.syncActiveNotes(snapshot.activeNotes, playbackRef.isPlaying);
         },
         onError: (error) => {
           useAppStore.getState().setError(error.message || 'Failed to load Guitar Pro file.');
@@ -227,6 +236,8 @@ export default function App() {
     bridgeRef.current = bridge;
 
     return () => {
+      fallbackSynth.dispose();
+      fallbackSynthRef.current = null;
       audioEngine.dispose();
       audioSyncRef.current = null;
       bridge.dispose();
@@ -579,6 +590,7 @@ export default function App() {
     // automatically moving out-of-range notes to the nearest playable octave (±12 st).
     const result = remapNotesToTuning(originalNotes, targetTuning, clampedPitch);
     bridge.setTranspose(clampedPitch);
+    fallbackSynthRef.current?.setTranspose(clampedPitch);
     bridge.setTrackNotesOverride(trackIdx, result.notes, clampedPitch);
     setPlaybackTrackData(result.notes, loaded.measures);
     state.setTransposeSemitones(clampedPitch);
@@ -707,8 +719,30 @@ export default function App() {
   }, []);
 
   const handlePlayPause = useCallback(() => {
+    const synth = fallbackSynthRef.current;
+    synth?.unlock();
+    const state = useAppStore.getState();
+    // Auto-enable lightweight Web Audio synth on mobile if SoundFont hasn't loaded yet
+    if (isMobile && !state.soundFontReady && !fallbackSynthEnabled && !audioSyncState.enabled) {
+      synth?.setEnabled(true);
+      setFallbackSynthEnabled(true);
+      bridgeRef.current?.setMasterVolume(0);
+    }
     bridgeRef.current?.playPause();
-  }, []);
+  }, [audioSyncState.enabled, fallbackSynthEnabled, isMobile]);
+
+  const handleToggleFallbackSynth = useCallback(
+    (enabled: boolean) => {
+      fallbackSynthRef.current?.setEnabled(enabled);
+      setFallbackSynthEnabled(enabled);
+      if (enabled) {
+        bridgeRef.current?.setMasterVolume(0);
+      } else if (!audioSyncState.enabled) {
+        bridgeRef.current?.setMasterVolume(1);
+      }
+    },
+    [audioSyncState.enabled],
+  );
 
   const handleStop = useCallback(() => {
     bridgeRef.current?.stop();
@@ -798,6 +832,8 @@ export default function App() {
           onTargetFpsChange={handleTargetFpsChange}
           canPlay={canPlay}
           hasExternalAudio={audioSyncState.enabled}
+          fallbackSynthEnabled={fallbackSynthEnabled}
+          onToggleFallbackSynth={handleToggleFallbackSynth}
           onOpenFile={() => fileInputRef.current?.click()}
           onLoadDemo={() => void handleLoadDemo()}
           onSelectTrack={handleSelectTrack}

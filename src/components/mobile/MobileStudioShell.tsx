@@ -55,6 +55,8 @@ interface MobileStudioShellProps {
   onTargetFpsChange: (fps: 30 | 60) => void;
   canPlay: boolean;
   hasExternalAudio: boolean;
+  fallbackSynthEnabled: boolean;
+  onToggleFallbackSynth: (enabled: boolean) => void;
   onOpenFile: () => void;
   onLoadDemo: () => void;
   onSelectTrack: (trackIndex: number) => void;
@@ -82,6 +84,8 @@ export function MobileStudioShell({
   onTargetFpsChange,
   canPlay,
   hasExternalAudio,
+  fallbackSynthEnabled,
+  onToggleFallbackSynth,
   onOpenFile,
   onLoadDemo,
   onSelectTrack,
@@ -763,6 +767,22 @@ export function MobileStudioShell({
                 </div>
 
                 <div className="grid grid-cols-2 gap-2 border-t border-white/8 pt-3">
+                  <button
+                    type="button"
+                    aria-pressed={fallbackSynthEnabled}
+                    onClick={() => onToggleFallbackSynth(!fallbackSynthEnabled)}
+                    className={`col-span-2 flex h-9 items-center justify-between rounded-lg border px-3 text-xs font-medium ${
+                      fallbackSynthEnabled
+                        ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                        : 'border-white/8 bg-[#111215] text-neutral-300'
+                    }`}
+                  >
+                    <span>Audio Engine</span>
+                    <span className="font-mono text-[11px]">
+                      {fallbackSynthEnabled ? 'WebAudio (Mobile Fallback)' : 'SoundFont (SF2)'}
+                    </span>
+                  </button>
+
                   <button
                     type="button"
                     aria-pressed={showChords}
