@@ -213,6 +213,7 @@ export function MobileStudioShell({
       <MobileSettingsSheet
         sheet={sheet}
         onClose={() => setSheet('none')}
+        activeStringCount={activeStringCount}
         instrumentFilter={instrumentFilter}
         instrumentModel={instrumentModel}
         onInstrumentModelChange={onInstrumentModelChange}

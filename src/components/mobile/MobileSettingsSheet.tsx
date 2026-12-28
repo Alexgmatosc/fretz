@@ -20,6 +20,7 @@ const SPEED_PRESETS = [0.5, 0.75, 1.0, 1.25] as const;
 interface MobileSettingsSheetProps {
   sheet: MobileSheet;
   onClose: () => void;
+  activeStringCount: number;
   instrumentFilter: 'all' | 'bass' | 'guitar';
   instrumentModel: InstrumentModelId;
   onInstrumentModelChange: (model: InstrumentModelId) => void;
@@ -40,6 +41,7 @@ interface MobileSettingsSheetProps {
 export function MobileSettingsSheet({
   sheet,
   onClose,
+  activeStringCount,
   instrumentFilter,
   instrumentModel,
   onInstrumentModelChange,
@@ -311,13 +313,20 @@ export function MobileSettingsSheet({
               <div className="mb-1.5 text-[11px] font-medium text-neutral-400">3D Instrument</div>
               <div className="grid grid-cols-2 gap-1.5">
                 {availableModels.map((item) => {
+                  const disabledForStrings = Boolean(item.isGlbModel && activeStringCount !== 6);
                   const active = item.id === instrumentModel;
                   return (
                     <button
                       key={item.id}
                       type="button"
+                      disabled={disabledForStrings}
+                      title={
+                        disabledForStrings
+                          ? `${item.shortLabel} solo soporta 6 cuerdas`
+                          : item.label
+                      }
                       onClick={() => onInstrumentModelChange(item.id)}
-                      className={`h-9 rounded-lg border px-2 text-xs font-medium ${
+                      className={`h-9 rounded-lg border px-2 text-xs font-medium disabled:opacity-35 ${
                         active
                           ? 'border-[#3b82f6]/60 bg-[#3b82f6]/20 text-white'
                           : 'border-white/8 bg-[#111215] text-neutral-300'

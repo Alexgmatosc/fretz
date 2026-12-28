@@ -62,6 +62,7 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
   const [cameraPreset, setCameraPreset] = useState<CameraPresetId>('focus');
   const [targetFps, setTargetFps] = useState<30 | 60>(30);
   const [practiceMode, setPracticeMode] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [songHistory, setSongHistory] = useState<SavedSongSummary[]>([]);
@@ -127,6 +128,9 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
           const initialTrack = data.tracks[0];
           if (initialTrack?.instrument === 'Bass') {
             setInstrumentModel('fender-pbass');
+          } else if ((initialTrack?.stringCount ?? 6) !== 6) {
+            // Fixed 6-string GLB Strat only aligns with 6-string tracks
+            setInstrumentModel('ltd-te200');
           } else {
             setInstrumentModel('strat-red-glb');
           }
@@ -231,23 +235,120 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     };
   }, [alphaTabHostRef]);
 
-  // Keyboard shortcuts: Space = Play/Pause, F = Practice/Fullscreen mode, Escape = Exit practice mode
+  // Centralized studio keyboard shortcuts (ignores inputs, selects, textareas, contentEditable)
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      const tag = (event.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') {
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        tag === 'BUTTON' ||
+        target?.isContentEditable
+      ) {
         return;
       }
 
-      if (event.code === 'Space') {
-        if (!useAppStore.getState().metadata) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) {
+        return;
+      }
+
+      if (event.key === '?' || (event.key === '/' && event.shiftKey)) {
         event.preventDefault();
-        bridgeRef.current?.playPause();
-      } else if (event.key.toLowerCase() === 'f' && !event.metaKey && !event.ctrlKey) {
+        setShortcutsOpen((prev) => !prev);
+        return;
+      }
+
+      if (event.key === 'Escape') {
+        setShortcutsOpen(false);
+        setPracticeMode(false);
+        return;
+      }
+
+      const keyLower = event.key.toLowerCase();
+      if (keyLower === 'f') {
         event.preventDefault();
         setPracticeMode((prev) => !prev);
-      } else if (event.key === 'Escape') {
-        setPracticeMode(false);
+        return;
+      }
+
+      const state = useAppStore.getState();
+      if (!state.metadata) return;
+
+      if (event.code === 'Space') {
+        event.preventDefault();
+        fallbackSynthRef.current?.unlock();
+        bridgeRef.current?.playPause();
+      } else if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        const prevMeasure = Math.max(0, state.currentMeasure - 1);
+        bridgeRef.current?.seekToMeasure(prevMeasure);
+        const m = state.measures[prevMeasure];
+        if (m) audioSyncRef.current?.syncToSongMs(m.startMs, playbackRef.isPlaying, true);
+      } else if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        const nextMeasure = Math.min(state.measures.length - 1, state.currentMeasure + 1);
+        bridgeRef.current?.seekToMeasure(nextMeasure);
+        const m = state.measures[nextMeasure];
+        if (m) audioSyncRef.current?.syncToSongMs(m.startMs, playbackRef.isPlaying, true);
+      } else if (event.key === '[') {
+        event.preventDefault();
+        const end =
+          state.loopEndMeasure !== null && state.loopEndMeasure >= state.currentMeasure
+            ? state.loopEndMeasure
+            : Math.min(state.measures.length - 1, state.currentMeasure + 3);
+        bridgeRef.current?.setLoopMeasures(state.currentMeasure, end);
+        state.setLoopRange(state.currentMeasure, end);
+      } else if (event.key === ']') {
+        event.preventDefault();
+        const start =
+          state.loopStartMeasure !== null && state.loopStartMeasure <= state.currentMeasure
+            ? state.loopStartMeasure
+            : Math.max(0, state.currentMeasure - 3);
+        bridgeRef.current?.setLoopMeasures(start, state.currentMeasure);
+        state.setLoopRange(start, state.currentMeasure);
+      } else if (keyLower === 'l') {
+        event.preventDefault();
+        const hasLoop = state.loopStartMeasure !== null && state.loopEndMeasure !== null;
+        if (hasLoop) {
+          bridgeRef.current?.setLoopMeasures(null, null);
+          state.setLoopRange(null, null);
+        } else {
+          const maxMeasure = Math.max(0, state.measures.length - 1);
+          const start = state.lastLoopRange
+            ? Math.min(maxMeasure, state.lastLoopRange.start)
+            : state.currentMeasure;
+          const end = state.lastLoopRange
+            ? Math.min(maxMeasure, Math.max(start, state.lastLoopRange.end))
+            : Math.min(maxMeasure, state.currentMeasure + 3);
+          bridgeRef.current?.setLoopMeasures(start, end);
+          state.setLoopRange(start, end);
+        }
+      } else if (event.key === '-' || event.key === '_') {
+        event.preventDefault();
+        const nextSpeed = Math.max(0.25, Math.round((state.playbackSpeed - 0.05) * 100) / 100);
+        playbackRef.playbackSpeed = nextSpeed;
+        playbackRef.lastSyncPerfMs = performance.now();
+        bridgeRef.current?.setPlaybackSpeed(nextSpeed);
+        audioSyncRef.current?.setPlaybackRate(nextSpeed);
+        state.setPlaybackSpeed(nextSpeed);
+      } else if (event.key === '+' || event.key === '=') {
+        event.preventDefault();
+        const nextSpeed = Math.min(1.5, Math.round((state.playbackSpeed + 0.05) * 100) / 100);
+        playbackRef.playbackSpeed = nextSpeed;
+        playbackRef.lastSyncPerfMs = performance.now();
+        bridgeRef.current?.setPlaybackSpeed(nextSpeed);
+        audioSyncRef.current?.setPlaybackRate(nextSpeed);
+        state.setPlaybackSpeed(nextSpeed);
+      } else if (keyLower === 'm') {
+        event.preventDefault();
+        const next = !state.metronomeEnabled;
+        bridgeRef.current?.setMetronome(next);
+        state.setMetronomeEnabled(next);
+      } else if (keyLower === 'c') {
+        event.preventDefault();
+        state.setShowChords(!state.showChords);
       }
     };
 
@@ -413,10 +514,15 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
 
       try {
         const buffer = await file.arrayBuffer();
+        if (buffer.byteLength < 16) {
+          throw new Error('The selected Guitar Pro file appears to be empty or corrupted.');
+        }
         pendingFileBufferRef.current = { fileName: file.name, buffer };
         bridge.loadBuffer(buffer);
       } catch (error) {
-        const message = error instanceof Error ? error.message : 'Unable to read file.';
+        pendingFileBufferRef.current = null;
+        const message =
+          error instanceof Error ? error.message : 'Unable to read or parse this Guitar Pro file.';
         useAppStore.getState().setError(message);
       }
     },
@@ -527,6 +633,8 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
       const nextTrack = loaded.tracks.find((t) => t.index === trackIndex);
       if (nextTrack?.instrument === 'Bass') {
         setInstrumentModel('fender-pbass');
+      } else if ((nextTrack?.stringCount ?? 6) !== 6) {
+        setInstrumentModel('ltd-te200');
       } else {
         setInstrumentModel((prev) => (prev === 'fender-pbass' ? 'strat-red-glb' : prev));
       }
@@ -578,6 +686,9 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
       effectiveStringCount: preset ? result.targetStringCount : null,
       octaveShiftedCount: result.octaveShiftedCount,
     });
+    if (preset && result.targetStringCount !== 6 && !preset.isBass) {
+      setInstrumentModel('ltd-te200');
+    }
   }, []);
 
   const handleTargetTuningChange = useCallback(
@@ -727,6 +838,10 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     audioSyncRef.current?.stop();
   }, []);
 
+  const dismissError = useCallback(() => {
+    useAppStore.getState().setError(null);
+  }, []);
+
   const openLibraryDrawer = useCallback(() => {
     useAppStore.getState().setMixerOpen(false);
     useAppStore.getState().setTuningOpen(false);
@@ -754,6 +869,8 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     cameraPreset,
     targetFps,
     practiceMode,
+    shortcutsOpen,
+    setShortcutsOpen,
     libraryOpen,
     setLibraryOpen,
     songHistory,
@@ -817,6 +934,7 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     handlePlayPause,
     handleToggleFallbackSynth,
     handleStop,
+    dismissError,
     openLibraryDrawer,
   };
 }

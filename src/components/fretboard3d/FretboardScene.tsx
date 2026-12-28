@@ -1,6 +1,6 @@
-import { Suspense, useEffect, useRef } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { Camera } from 'lucide-react';
+import { AlertTriangle, Camera, RotateCcw } from 'lucide-react';
 import * as THREE from 'three';
 import { getInterpolatedCurrentMs, playbackRef } from '../../store/playbackRef';
 import { DynamicStrings } from './DynamicStrings';
@@ -10,6 +10,7 @@ import { InstrumentBody } from './InstrumentBody';
 import { LeapingCometOrbs } from './LeapingCometOrbs';
 import { NeckMesh } from './NeckMesh';
 import { NoteMarkers } from './NoteMarkers';
+import { WebGLErrorBoundary } from './WebGLErrorBoundary';
 import { getFretCenterX } from './fretboardGeometry';
 import {
   INSTRUMENT_PRESETS,
@@ -279,6 +280,33 @@ export function FretboardScene({
   onTargetFpsChange,
   compactHud = false,
 }: FretboardSceneProps) {
+  const [contextLost, setContextLost] = useState(false);
+  const [canvasKey, setCanvasKey] = useState(0);
+  const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const handleRetry3D = useCallback(() => {
+    setContextLost(false);
+    setCanvasKey((k) => k + 1);
+  }, []);
+
+  useEffect(() => {
+    const canvas = glCanvasRef.current;
+    if (!canvas) return;
+    const onLost = (e: Event) => {
+      e.preventDefault();
+      setContextLost(true);
+    };
+    const onRestored = () => {
+      setContextLost(false);
+    };
+    canvas.addEventListener('webglcontextlost', onLost, false);
+    canvas.addEventListener('webglcontextrestored', onRestored, false);
+    return () => {
+      canvas.removeEventListener('webglcontextlost', onLost, false);
+      canvas.removeEventListener('webglcontextrestored', onRestored, false);
+    };
+  }, [canvasKey]);
+
   const availableModels =
     instrumentFilter === 'bass'
       ? INSTRUMENT_PRESET_LIST.filter((m) => m.isBassModel)
@@ -286,7 +314,11 @@ export function FretboardScene({
         ? INSTRUMENT_PRESET_LIST.filter((m) => !m.isBassModel)
         : INSTRUMENT_PRESET_LIST;
 
-  const preset = INSTRUMENT_PRESETS[instrumentModel];
+  // Fixed 6-string GLB model is strictly restricted to 6-string tracks; fall back to parametric neck otherwise
+  const effectiveModelId: InstrumentModelId =
+    instrumentModel === 'strat-red-glb' && stringCount !== 6 ? 'ltd-te200' : instrumentModel;
+  const preset = INSTRUMENT_PRESETS[effectiveModelId];
+  const useGlbModel = Boolean(preset.isGlbModel && stringCount === 6);
   const initialWorld = localXToWorld(
     cameraPreset === 'focus' || cameraPreset === 'pov' ? getFretCenterX(5) : 11.0,
   );
@@ -303,14 +335,21 @@ export function FretboardScene({
 
           <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-black/60 p-0.5 backdrop-blur-md">
             {availableModels.map((item) => {
-              const active = item.id === instrumentModel;
+              const disabledForStrings = Boolean(item.isGlbModel && stringCount !== 6);
+              const active = item.id === effectiveModelId;
               return (
                 <button
                   key={item.id}
                   type="button"
+                  disabled={disabledForStrings}
                   aria-pressed={active}
+                  title={
+                    disabledForStrings
+                      ? `${item.shortLabel} solo soporta 6 cuerdas (usando mástil paramétrico para ${stringCount} cuerdas)`
+                      : item.label
+                  }
                   onClick={() => onInstrumentModelChange(item.id)}
-                  className={`rounded-md px-2.5 py-0.5 text-[11px] font-medium transition ${
+                  className={`rounded-md px-2.5 py-0.5 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-35 ${
                     active
                       ? 'bg-amber-500/25 text-amber-200 ring-1 ring-amber-400/50'
                       : 'text-neutral-400 hover:text-neutral-100'
@@ -381,54 +420,82 @@ export function FretboardScene({
         </div>
       )}
 
-      <Canvas
-        frameloop="demand"
-        dpr={1}
-        gl={{ antialias: true, powerPreference: 'low-power' }}
-        camera={{
-          position: [initialWorld.x + ix, iy, initialWorld.z + iz],
-          fov: 40,
-          near: 0.1,
-          far: 160,
-        }}
-      >
-        <color attach="background" args={[preset.backdropColor]} />
-        <fog attach="fog" args={[preset.backdropColor, 38, 85]} />
+      {contextLost ? (
+        <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-[#141518] px-6 text-center">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/15 text-amber-300 ring-1 ring-amber-400/30">
+            <AlertTriangle className="h-5 w-5" aria-hidden="true" />
+          </div>
+          <div className="max-w-sm space-y-1">
+            <h2 className="text-sm font-semibold text-white">WebGL Context Lost</h2>
+            <p className="text-xs text-neutral-400">
+              3D rendering paused, but the 2D tablature and audio remain fully active.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleRetry3D}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-[#1d2026] px-3 py-1.5 text-xs font-medium text-neutral-100 transition hover:bg-[#262a33]"
+          >
+            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Retry 3D View</span>
+          </button>
+        </div>
+      ) : (
+        <WebGLErrorBoundary onRetry={handleRetry3D}>
+          <Canvas
+            key={canvasKey}
+            frameloop="demand"
+            dpr={1}
+            gl={{ antialias: true, powerPreference: 'low-power' }}
+            onCreated={({ gl }) => {
+              glCanvasRef.current = gl.domElement;
+            }}
+            camera={{
+              position: [initialWorld.x + ix, iy, initialWorld.z + iz],
+              fov: 40,
+              near: 0.1,
+              far: 160,
+            }}
+          >
+            <color attach="background" args={[preset.backdropColor]} />
+            <fog attach="fog" args={[preset.backdropColor, 38, 85]} />
 
-        <ambientLight intensity={1.15} />
-        <directionalLight position={[8, 26, 12]} intensity={1.8} />
-        <pointLight position={[-4, 12, -4]} intensity={0.95} color={preset.ambientTint} />
-        <pointLight position={[22, 10, 10]} intensity={1.1} color="#fff7ed" />
+            <ambientLight intensity={1.15} />
+            <directionalLight position={[8, 26, 12]} intensity={1.8} />
+            <pointLight position={[-4, 12, -4]} intensity={0.95} color={preset.ambientTint} />
+            <pointLight position={[22, 10, 10]} intensity={1.1} color="#fff7ed" />
 
-        <ThermalController
-          targetFps={targetFps}
-          cameraPreset={cameraPreset}
-          instrumentModel={instrumentModel}
-          stringCount={stringCount}
-        />
-        <SmartCamera cameraPreset={cameraPreset} />
+            <ThermalController
+              targetFps={targetFps}
+              cameraPreset={cameraPreset}
+              instrumentModel={effectiveModelId}
+              stringCount={stringCount}
+            />
+            <SmartCamera cameraPreset={cameraPreset} />
 
-        <group rotation={[0, GUITAR_DIAGONAL_Y, 0]}>
-          {preset.isGlbModel ? (
-            <Suspense fallback={<NeckMesh stringCount={stringCount} preset={preset} />}>
-              <GlbGuitarModel />
-            </Suspense>
-          ) : (
-            <>
-              <InstrumentBody stringCount={stringCount} preset={preset} />
-              <NeckMesh stringCount={stringCount} preset={preset} />
-            </>
-          )}
-          <DynamicStrings stringCount={stringCount} preset={preset} />
-          <NoteMarkers stringCount={stringCount} />
-          <LeapingCometOrbs stringCount={stringCount} />
-          <FretNumbers
-            stringCount={stringCount}
-            tuning={tuning}
-            uprightRotation={-GUITAR_DIAGONAL_Y}
-          />
-        </group>
-      </Canvas>
+            <group rotation={[0, GUITAR_DIAGONAL_Y, 0]}>
+              {useGlbModel ? (
+                <Suspense fallback={<NeckMesh stringCount={stringCount} preset={preset} />}>
+                  <GlbGuitarModel />
+                </Suspense>
+              ) : (
+                <>
+                  <InstrumentBody stringCount={stringCount} preset={preset} />
+                  <NeckMesh stringCount={stringCount} preset={preset} />
+                </>
+              )}
+              <DynamicStrings stringCount={stringCount} preset={preset} />
+              <NoteMarkers stringCount={stringCount} />
+              <LeapingCometOrbs stringCount={stringCount} />
+              <FretNumbers
+                stringCount={stringCount}
+                tuning={tuning}
+                uprightRotation={-GUITAR_DIAGONAL_Y}
+              />
+            </group>
+          </Canvas>
+        </WebGLErrorBoundary>
+      )}
     </div>
   );
 }
