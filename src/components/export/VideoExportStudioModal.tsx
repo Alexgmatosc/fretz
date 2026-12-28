@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Download, Film, ImagePlus, Loader2, Play, Square, Trash2, Video, X } from 'lucide-react';
 import {
   buildExportFileName,
-  drawCompositedStudioFrame,
+  createCachedExportLayers,
+  drawFastCachedStudioFrame,
   EXPORT_BACKGROUND_PRESETS,
   EXPORT_DIMENSIONS,
   EXPORT_INTRO_MS,
@@ -15,6 +16,7 @@ import {
   type ExportRangeMode,
   type ExportTabStyle,
 } from '../../core/export/VideoExportEngine';
+import { sampleDifficultyBgColor } from '../../core/music/DifficultyAnalyzer';
 import {
   clearCustomExportBg,
   loadCustomExportBg,
@@ -216,11 +218,34 @@ export function VideoExportStudioModal({
     const mimeType = pickSupportedMimeType();
     const videoStream = compositor.captureStream(exportFps);
     const audioCapture = onCaptureAudioStream();
+    if (!audioCapture) {
+      setExportError(
+        'Note: alphaTab audio output was not ready yet — exporting video only. Press Preview briefly first to wake the audio engine.',
+      );
+    }
     const combinedTracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()];
     if (audioCapture) {
       combinedTracks.push(...audioCapture.stream.getAudioTracks());
     }
     const combinedStream = new MediaStream(combinedTracks);
+
+    // Pre-bake static background, blur, vignette, scrim, wrapped title, and badge ONCE
+    // so captureLoop executes only fast GPU-backed drawImage blits (<1ms/frame).
+    const cachedLayers = createCachedExportLayers(dims.width, dims.height, {
+      aspectRatio,
+      backgroundPreset: bgPreset,
+      customImage: customImageRef.current,
+      backgroundBlurPx: bgBlurPx,
+      vignetteStrength,
+      tabStyle,
+      showHeader,
+      showWatermark,
+      title: displayTitle,
+      artist: displayArtist,
+      trackName: displayTrackName,
+    });
+    const dynRgb = { r: 0, g: 0, b: 0 };
+    const dynTint = { r: 0, g: 0, b: 0, alpha: 0.42 };
 
     let recorder: MediaRecorder;
     try {
@@ -395,21 +420,26 @@ export function VideoExportStudioModal({
           ? (diffs[Math.max(0, Math.min(diffs.length - 1, playbackRef.currentMeasure))] ?? 0)
           : 0;
 
-      drawCompositedStudioFrame(ctx, dims.width, dims.height, webglCanvas, tabCanvas, {
-        aspectRatio,
-        backgroundPreset: bgPreset,
-        customImage: customImageRef.current,
-        backgroundBlurPx: bgBlurPx,
-        vignetteStrength,
-        tabStyle,
-        showHeader,
-        showWatermark,
-        title: displayTitle,
-        artist: displayArtist,
-        trackName: displayTrackName,
-        difficultyIntensity: diffIntensity,
+      let dynamicBgTint: typeof dynTint | null = null;
+      if (bgPreset === 'dynamic') {
+        const rgb = sampleDifficultyBgColor(diffIntensity, dynRgb);
+        dynTint.r = Math.round(rgb.r);
+        dynTint.g = Math.round(rgb.g);
+        dynTint.b = Math.round(rgb.b);
+        dynTint.alpha = 0.42 + diffIntensity * 0.25;
+        dynamicBgTint = dynTint;
+      }
+
+      drawFastCachedStudioFrame(
+        ctx,
+        dims.width,
+        dims.height,
+        webglCanvas,
+        tabCanvas,
+        cachedLayers,
         overlayOpacity,
-      });
+        dynamicBgTint,
+      );
 
       const pct = Math.min(99, Math.round((progressMs / totalExportMs) * 100));
       setExportProgress(pct);

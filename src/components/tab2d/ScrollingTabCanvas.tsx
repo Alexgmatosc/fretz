@@ -110,7 +110,7 @@ export function ScrollingTabCanvas({
     let lastDrawnPlaying = false;
     let lastDrawnTrackLen = -1;
     let lastDrawnUpdatedAt = -1;
-    const minFrameMs = 1000 / 45; // Crisp smooth 45 FPS cap (saves battery/heat on 120Hz displays)
+    const minFrameMs = transparent ? 1000 / 60 : 1000 / 45; // True 60 FPS for video export overlays; 45 FPS battery-saver in practice mode
 
     const render = (now: number) => {
       const currentMs = getInterpolatedCurrentMs(now);

@@ -887,38 +887,55 @@ export class AlphaTabBridge {
   }
 
   /**
-   * Taps into alphaTab's active WebAudio output node to capture a sample-accurate
-   * multi-track MediaStream (respecting mute/solo/volume) for Video Export Studio.
-   * Calling `release()` disconnects ONLY the capture destination without disturbing playback.
+   * Taps into alphaTab's official public `IWebAudioSynthOutput` (`context` & `destination`)
+   * to capture a sample-accurate stereo MediaStream (respecting mute/solo/volume) for
+   * Video Export Studio while keeping live monitor playback uninterrupted.
+   * Calling `release()` restores the original destination cleanly.
    */
   public captureAudioStream(): { stream: MediaStream; release: () => void } | null {
     if (this.isDisposed) return null;
     try {
-      const player = this.api.player as unknown as {
-        output?: { _context?: AudioContext | null; _node?: AudioNode | null };
-      } | null;
-      const output = player?.output;
-      const ctx = output?._context;
-      const node = output?._node;
-      if (!ctx || !node || typeof ctx.createMediaStreamDestination !== 'function') {
+      const output = this.api.player?.output as
+        | {
+            context?: AudioContext | null;
+            destination?: AudioNode | null;
+          }
+        | undefined;
+      const ctx = output?.context;
+      if (!output || !ctx || typeof ctx.createMediaStreamDestination !== 'function') {
         return null;
       }
 
-      const dest = ctx.createMediaStreamDestination();
-      node.connect(dest);
-      let released = false;
+      if (ctx.state === 'suspended') {
+        void ctx.resume().catch(() => {});
+      }
 
+      const previousDest = output.destination ?? null;
+      const tapGain = ctx.createGain();
+      tapGain.gain.value = 1;
+
+      const mediaDest = ctx.createMediaStreamDestination();
+      tapGain.connect(previousDest ?? ctx.destination);
+      tapGain.connect(mediaDest);
+      output.destination = tapGain;
+
+      let released = false;
       return {
-        stream: dest.stream,
+        stream: mediaDest.stream,
         release: () => {
           if (released) return;
           released = true;
           try {
-            node.disconnect(dest);
+            output.destination = previousDest;
           } catch {
-            // Node may already have been disconnected or destroyed
+            // Player output may already be destroyed
           }
-          for (const track of dest.stream.getTracks()) {
+          try {
+            tapGain.disconnect();
+          } catch {
+            // Ignore disconnect errors
+          }
+          for (const track of mediaDest.stream.getTracks()) {
             track.stop();
           }
         },

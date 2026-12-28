@@ -191,7 +191,7 @@ export function StudioFretboardStage({
       <Canvas
         frameloop="always"
         shadows
-        dpr={[1.5, 2]}
+        dpr={1}
         gl={{
           alpha: true,
           antialias: true,
