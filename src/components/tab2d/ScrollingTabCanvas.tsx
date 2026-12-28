@@ -6,6 +6,7 @@ import { getInterpolatedCurrentMs, playbackRef } from '../../store/playbackRef';
 interface ScrollingTabCanvasProps {
   stringCount: number;
   tuning: number[];
+  className?: string;
 }
 
 const PIXELS_PER_SECOND = 210;
@@ -64,7 +65,7 @@ function getUnifiedNoteColor(note: NoteEvent): string {
  * - Vibrato waves (~~~)
  * - Palm mute (PM), Harmonics (<>), Ghost notes ((n)), Dead notes (X)
  */
-export function ScrollingTabCanvas({ stringCount, tuning }: ScrollingTabCanvasProps) {
+export function ScrollingTabCanvas({ stringCount, tuning, className }: ScrollingTabCanvasProps) {
   const count = Math.max(4, Math.min(8, stringCount));
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -414,7 +415,10 @@ export function ScrollingTabCanvas({ stringCount, tuning }: ScrollingTabCanvasPr
   return (
     <div
       ref={containerRef}
-      className="h-[152px] w-full shrink-0 overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 shadow-lg shadow-black/25 sm:h-[164px]"
+      className={
+        className ??
+        'h-[152px] w-full shrink-0 overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 shadow-lg shadow-black/25 sm:h-[164px]'
+      }
     >
       <canvas ref={canvasRef} className="block h-full w-full" />
     </div>
