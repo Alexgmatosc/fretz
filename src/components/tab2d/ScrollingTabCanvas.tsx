@@ -140,6 +140,7 @@ export function ScrollingTabCanvas({
       const usableHeight = Math.max(60, height - topPad - bottomPad);
       const stringSpacing = count > 1 ? usableHeight / (count - 1) : 0;
 
+      ctx.globalAlpha = 1;
       if (transparent) {
         ctx.clearRect(0, 0, width, height);
       } else {
@@ -273,11 +274,13 @@ export function ScrollingTabCanvas({
 
         // Sustain trail bar
         if (durationPx > 24 && !note.isMuted) {
+          ctx.save();
           ctx.globalAlpha = isActive ? 0.45 : isPast ? alpha * 0.4 : 0.22;
           ctx.fillStyle = color;
           ctx.beginPath();
           ctx.roundRect(x + 8, y - 3, Math.max(0, durationPx - 12), 6, 3);
           ctx.fill();
+          ctx.restore();
         }
 
         // Graphical Bend + Hold + Release arrow (Lesley / Guitar Pro style!)
@@ -409,6 +412,7 @@ export function ScrollingTabCanvas({
       }
 
       // 6. Left tuning rail
+      ctx.globalAlpha = 1;
       if (transparent) {
         ctx.clearRect(0, 0, LEFT_RAIL_WIDTH, height);
       } else {
