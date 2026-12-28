@@ -47,6 +47,7 @@ interface AppState {
   tuningOpen: boolean;
   showChords: boolean;
   showDiagnostics: boolean;
+  dynamicBackgroundEnabled: boolean;
 
   setStatus: (status: PlayerStatus) => void;
   setFileName: (fileName: string | null) => void;
@@ -86,6 +87,7 @@ interface AppState {
   setTuningOpen: (open: boolean) => void;
   setShowChords: (show: boolean) => void;
   setShowDiagnostics: (show: boolean) => void;
+  setDynamicBackgroundEnabled: (enabled: boolean) => void;
   resetScore: () => void;
 }
 
@@ -133,6 +135,7 @@ export const useAppStore = create<AppState>((set) => ({
   tuningOpen: false,
   showChords: false,
   showDiagnostics: false,
+  dynamicBackgroundEnabled: true,
 
   setStatus: (status) => set({ status }),
   setFileName: (fileName) => set({ fileName }),
@@ -213,6 +216,7 @@ export const useAppStore = create<AppState>((set) => ({
     set((state) => ({ tuningOpen, mixerOpen: tuningOpen ? false : state.mixerOpen })),
   setShowChords: (showChords) => set({ showChords }),
   setShowDiagnostics: (showDiagnostics) => set({ showDiagnostics }),
+  setDynamicBackgroundEnabled: (dynamicBackgroundEnabled) => set({ dynamicBackgroundEnabled }),
   resetScore: () =>
     set({
       status: 'idle',

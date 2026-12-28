@@ -99,6 +99,10 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
       if (prefs.instrumentModel) setInstrumentModel(prefs.instrumentModel);
       if (prefs.cameraPreset) setCameraPreset(prefs.cameraPreset);
       if (prefs.targetFps) setTargetFps(prefs.targetFps);
+      if (typeof prefs.dynamicBackgroundEnabled === 'boolean') {
+        playbackRef.dynamicBackgroundEnabled = prefs.dynamicBackgroundEnabled;
+        useAppStore.getState().setDynamicBackgroundEnabled(prefs.dynamicBackgroundEnabled);
+      }
       setSongHistory(history);
     })();
   }, []);
