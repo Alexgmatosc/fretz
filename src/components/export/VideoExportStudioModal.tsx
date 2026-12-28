@@ -10,6 +10,7 @@ import {
   type ExportAspectRatio,
   type ExportBackgroundPresetId,
   type ExportRangeMode,
+  type ExportTabStyle,
 } from '../../core/export/VideoExportEngine';
 import {
   clearCustomExportBg,
@@ -69,7 +70,7 @@ export function VideoExportStudioModal({
   const [bgBlurPx, setBgBlurPx] = useState(8);
   const [vignetteStrength, setVignetteStrength] = useState(0.55);
   const [cameraZoom, setCameraZoom] = useState(1.0);
-  const [showTab, setShowTab] = useState(true);
+  const [tabStyle, setTabStyle] = useState<ExportTabStyle>('minimal');
   const [showHeader, setShowHeader] = useState(true);
   const [showWatermark, setShowWatermark] = useState(true);
 
@@ -323,7 +324,7 @@ export function VideoExportStudioModal({
         customImage: customImageRef.current,
         backgroundBlurPx: bgBlurPx,
         vignetteStrength,
-        showTab,
+        tabStyle,
         showHeader,
         showWatermark,
         title: metadata.title,
@@ -357,8 +358,8 @@ export function VideoExportStudioModal({
     onStop,
     resolvedRange,
     showHeader,
-    showTab,
     showWatermark,
+    tabStyle,
     trackName,
     vignetteStrength,
   ]);
@@ -455,37 +456,81 @@ export function VideoExportStudioModal({
               />
             )}
 
-            {/* Top Header + 2D Tablature Overlay */}
-            <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-col gap-2 p-4">
-              {showHeader && metadata && (
-                <div>
-                  <div className="truncate text-sm font-bold text-white drop-shadow">
-                    {metadata.title}
-                  </div>
-                  <div className="truncate text-[11px] text-neutral-300/85">
-                    {[metadata.artist, trackName].filter(Boolean).join(' · ')}
-                  </div>
-                </div>
-              )}
-
-              {showTab && (
-                <div
-                  ref={tabHostRef}
-                  className="overflow-hidden rounded-xl border border-white/14 bg-[#0d0f14]/85"
-                >
-                  <ScrollingTabCanvas
-                    stringCount={stringCount}
-                    tuning={tuning}
-                    className={isVertical ? 'h-[98px]' : 'h-[108px]'}
+            {/* Top 2D Tablature Overlay (Floating minimal RRSS style or Card) */}
+            {tabStyle !== 'off' && (
+              <>
+                {tabStyle === 'minimal' && (
+                  <div
+                    className="pointer-events-none absolute inset-x-0 top-0 z-10 h-44"
+                    style={{
+                      background:
+                        'linear-gradient(180deg, rgba(6,7,11,0.74) 0%, rgba(6,7,11,0.28) 68%, transparent 100%)',
+                    }}
                   />
+                )}
+                <div
+                  className={`pointer-events-none absolute inset-x-0 top-0 z-10 ${
+                    isVertical ? 'px-4 pt-7' : 'px-6 pt-5'
+                  }`}
+                >
+                  <div
+                    ref={tabHostRef}
+                    className={
+                      tabStyle === 'card'
+                        ? 'overflow-hidden rounded-xl border border-white/14 bg-[#0d0f14]/85'
+                        : 'overflow-hidden'
+                    }
+                  >
+                    <ScrollingTabCanvas
+                      stringCount={stringCount}
+                      tuning={tuning}
+                      transparent={tabStyle === 'minimal'}
+                      className={isVertical ? 'h-[104px]' : 'h-[108px]'}
+                    />
+                  </div>
                 </div>
-              )}
-            </div>
+              </>
+            )}
 
-            {/* Subtle Watermark */}
-            {showWatermark && (
-              <div className="pointer-events-none absolute right-3.5 bottom-3.5 z-10 rounded-md border border-white/14 bg-[#0c0e13]/75 px-2 py-1 font-mono text-[10px] font-bold tracking-wider text-neutral-100">
-                FRETZ 3D
+            {/* Bottom RRSS Scrim + Large Song Title (bottom-left) & Badge (bottom-right) */}
+            {(showHeader || showWatermark) && (
+              <div
+                className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex items-end justify-between gap-3"
+                style={{
+                  paddingLeft: isVertical ? 20 : 28,
+                  paddingRight: isVertical ? 20 : 28,
+                  paddingBottom: isVertical ? 48 : 26,
+                  paddingTop: isVertical ? 96 : 64,
+                  background:
+                    'linear-gradient(180deg, transparent 0%, rgba(4,5,8,0.58) 52%, rgba(4,5,8,0.9) 100%)',
+                }}
+              >
+                {showHeader && metadata ? (
+                  <div className="min-w-0 flex-1">
+                    <div
+                      className={`truncate font-extrabold tracking-tight text-white drop-shadow-[0_3px_12px_rgba(0,0,0,0.85)] ${
+                        isVertical ? 'text-[24px] leading-tight' : 'text-[26px] leading-tight'
+                      }`}
+                    >
+                      {metadata.title}
+                    </div>
+                    <div
+                      className={`mt-0.5 truncate font-semibold text-slate-200/85 drop-shadow ${
+                        isVertical ? 'text-[12px]' : 'text-[13px]'
+                      }`}
+                    >
+                      {[metadata.artist, trackName].filter(Boolean).join(' · ')}
+                    </div>
+                  </div>
+                ) : (
+                  <div />
+                )}
+
+                {showWatermark && (
+                  <div className="shrink-0 rounded-md border border-white/16 bg-[#0c0e13]/75 px-2 py-1 font-mono text-[10px] font-bold tracking-wider text-neutral-100">
+                    FRETZ 3D
+                  </div>
+                )}
               </div>
             )}
 
@@ -763,19 +808,34 @@ export function VideoExportStudioModal({
                 />
               </label>
 
-              <div className="grid grid-cols-3 gap-1.5">
-                <button
-                  type="button"
-                  disabled={isExporting}
-                  onClick={() => setShowTab((v) => !v)}
-                  className={`h-8 rounded-lg border text-[11px] font-medium ${
-                    showTab
-                      ? 'border-[#3b82f6]/60 bg-[#3b82f6]/18 text-white'
-                      : 'border-white/8 bg-[#111215] text-neutral-400'
-                  }`}
-                >
-                  2D Tab
-                </button>
+              <div className="space-y-1.5">
+                <div className="text-[11px] text-neutral-400">2D Tablature Style</div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: 'off', label: 'Off' },
+                      { id: 'minimal', label: 'Floating' },
+                      { id: 'card', label: 'Card' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={isExporting}
+                      onClick={() => setTabStyle(opt.id)}
+                      className={`h-8 rounded-lg border text-[11px] font-medium ${
+                        tabStyle === opt.id
+                          ? 'border-[#3b82f6]/60 bg-[#3b82f6]/18 text-white'
+                          : 'border-white/8 bg-[#111215] text-neutral-400'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
                   disabled={isExporting}
@@ -786,7 +846,7 @@ export function VideoExportStudioModal({
                       : 'border-white/8 bg-[#111215] text-neutral-400'
                   }`}
                 >
-                  Title
+                  Song Title
                 </button>
                 <button
                   type="button"

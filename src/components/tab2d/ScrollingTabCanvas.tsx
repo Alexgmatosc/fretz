@@ -7,6 +7,8 @@ interface ScrollingTabCanvasProps {
   stringCount: number;
   tuning: number[];
   className?: string;
+  /** Renders with a transparent backdrop (no box or rail background) for social video overlays. */
+  transparent?: boolean;
 }
 
 const PIXELS_PER_SECOND = 210;
@@ -65,7 +67,12 @@ function getUnifiedNoteColor(note: NoteEvent): string {
  * - Vibrato waves (~~~)
  * - Palm mute (PM), Harmonics (<>), Ghost notes ((n)), Dead notes (X)
  */
-export function ScrollingTabCanvas({ stringCount, tuning, className }: ScrollingTabCanvasProps) {
+export function ScrollingTabCanvas({
+  stringCount,
+  tuning,
+  className,
+  transparent = false,
+}: ScrollingTabCanvasProps) {
   const count = Math.max(4, Math.min(8, stringCount));
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -76,7 +83,7 @@ export function ScrollingTabCanvas({ stringCount, tuning, className }: Scrolling
     const container = containerRef.current;
     if (!canvas || !container) return;
 
-    const ctx = canvas.getContext('2d', { alpha: false });
+    const ctx = canvas.getContext('2d', { alpha: transparent });
     if (!ctx) return;
 
     let width = container.clientWidth || 900;
@@ -133,13 +140,17 @@ export function ScrollingTabCanvas({ stringCount, tuning, className }: Scrolling
       const usableHeight = Math.max(60, height - topPad - bottomPad);
       const stringSpacing = count > 1 ? usableHeight / (count - 1) : 0;
 
-      // Songsterr-style matte dark charcoal backdrop
-      ctx.fillStyle = '#18191d';
-      ctx.fillRect(0, 0, width, height);
+      if (transparent) {
+        ctx.clearRect(0, 0, width, height);
+      } else {
+        // Songsterr-style matte dark charcoal backdrop
+        ctx.fillStyle = '#18191d';
+        ctx.fillRect(0, 0, width, height);
 
-      // Subtle past-zone tint behind playhead
-      ctx.fillStyle = '#141518';
-      ctx.fillRect(LEFT_RAIL_WIDTH, 0, playheadX - LEFT_RAIL_WIDTH, height);
+        // Subtle past-zone tint behind playhead
+        ctx.fillStyle = '#141518';
+        ctx.fillRect(LEFT_RAIL_WIDTH, 0, playheadX - LEFT_RAIL_WIDTH, height);
+      }
 
       const visibleStartMs = currentMs - ((playheadX - LEFT_RAIL_WIDTH) / PIXELS_PER_SECOND) * 1000;
       const visibleEndMs = currentMs + ((width - playheadX) / PIXELS_PER_SECOND) * 1000;
@@ -171,7 +182,7 @@ export function ScrollingTabCanvas({ stringCount, tuning, className }: Scrolling
       // 2. Horizontal string lines
       for (let s = 0; s < count; s++) {
         const y = topPad + s * stringSpacing;
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.24)';
+        ctx.strokeStyle = transparent ? 'rgba(241, 245, 249, 0.3)' : 'rgba(148, 163, 184, 0.24)';
         ctx.lineWidth = 1 + (s / Math.max(1, count - 1)) * 1.0;
         ctx.beginPath();
         ctx.moveTo(LEFT_RAIL_WIDTH, y);
@@ -385,17 +396,21 @@ export function ScrollingTabCanvas({ stringCount, tuning, className }: Scrolling
       }
 
       // 6. Left tuning rail
-      ctx.fillStyle = '#0d1322';
-      ctx.fillRect(0, 0, LEFT_RAIL_WIDTH, height);
-      ctx.strokeStyle = '#1e293b';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(LEFT_RAIL_WIDTH, 0);
-      ctx.lineTo(LEFT_RAIL_WIDTH, height);
-      ctx.stroke();
+      if (transparent) {
+        ctx.clearRect(0, 0, LEFT_RAIL_WIDTH, height);
+      } else {
+        ctx.fillStyle = '#0d1322';
+        ctx.fillRect(0, 0, LEFT_RAIL_WIDTH, height);
+        ctx.strokeStyle = '#1e293b';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(LEFT_RAIL_WIDTH, 0);
+        ctx.lineTo(LEFT_RAIL_WIDTH, height);
+        ctx.stroke();
+      }
 
       ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.fillStyle = '#94a3b8';
+      ctx.fillStyle = transparent ? 'rgba(248, 250, 252, 0.85)' : '#94a3b8';
       for (let s = 0; s < count; s++) {
         const y = topPad + s * stringSpacing;
         ctx.fillText(stringLabels[s] ?? '', LEFT_RAIL_WIDTH * 0.5, y);
@@ -410,7 +425,7 @@ export function ScrollingTabCanvas({ stringCount, tuning, className }: Scrolling
       window.cancelAnimationFrame(rafId);
       observer.disconnect();
     };
-  }, [count, stringLabels]);
+  }, [count, stringLabels, transparent]);
 
   return (
     <div

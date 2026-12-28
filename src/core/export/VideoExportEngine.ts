@@ -3,6 +3,7 @@ import { sampleDifficultyBgColor } from '../music/DifficultyAnalyzer';
 
 export type ExportAspectRatio = '9:16' | '16:9';
 export type ExportRangeMode = 'full' | 'loop' | 'custom';
+export type ExportTabStyle = 'off' | 'minimal' | 'card';
 export type ExportBackgroundPresetId =
   'dynamic' | 'midnight' | 'crimson' | 'amber' | 'pitch' | 'custom';
 
@@ -167,7 +168,7 @@ export interface CompositorOptions {
   customImage: HTMLImageElement | null;
   backgroundBlurPx: number;
   vignetteStrength: number; // 0..1
-  showTab: boolean;
+  tabStyle: ExportTabStyle;
   showHeader: boolean;
   showWatermark: boolean;
   title: string;
@@ -269,53 +270,57 @@ export function drawCompositedStudioFrame(
     ctx.fillRect(0, 0, width, height);
   }
 
-  // 4. Optional top header (Title + Artist)
-  const padX = isVertical ? 54 : 64;
-  let nextTopY = isVertical ? 76 : 44;
+  // 4. Optional 2D Scrolling Tablature at the top safe zone
+  const padX = isVertical ? 56 : 72;
+  const topY = isVertical ? 112 : 48;
 
-  if (options.showHeader && options.title) {
-    ctx.save();
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
-    ctx.font = `700 ${isVertical ? 42 : 34}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
-    ctx.fillText(options.title, padX, nextTopY, width - padX * 2);
-
-    const sub = [options.artist, options.trackName].filter(Boolean).join(' · ');
-    if (sub) {
-      ctx.fillStyle = 'rgba(203, 213, 225, 0.78)';
-      ctx.font = `500 ${isVertical ? 24 : 20}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
-      ctx.fillText(sub, padX, nextTopY + (isVertical ? 52 : 42), width - padX * 2);
-    }
-    ctx.restore();
-    nextTopY += isVertical ? 112 : 84;
-  }
-
-  // 5. Optional 2D Scrolling Tablature panel
-  if (options.showTab && tabCanvas && tabCanvas.width > 0 && tabCanvas.height > 0) {
+  if (options.tabStyle !== 'off' && tabCanvas && tabCanvas.width > 0 && tabCanvas.height > 0) {
     const tabW = width - padX * 2;
-    const tabH = isVertical ? 245 : 186;
-    const radius = 22;
+    const tabH = isVertical ? 260 : 196;
 
-    ctx.save();
-    ctx.beginPath();
-    ctx.roundRect(padX, nextTopY, tabW, tabH, radius);
-    ctx.clip();
-    ctx.fillStyle = 'rgba(13, 15, 20, 0.84)';
-    ctx.fillRect(padX, nextTopY, tabW, tabH);
-    ctx.drawImage(tabCanvas, padX, nextTopY, tabW, tabH);
-    ctx.restore();
+    if (options.tabStyle === 'minimal') {
+      // Soft top scrim so floating transparent notes pop cleanly (social Reels/Shorts aesthetic)
+      const topScrim = ctx.createLinearGradient(0, 0, 0, topY + tabH + 120);
+      topScrim.addColorStop(0, 'rgba(6, 7, 11, 0.72)');
+      topScrim.addColorStop(0.75, 'rgba(6, 7, 11, 0.28)');
+      topScrim.addColorStop(1, 'rgba(6, 7, 11, 0)');
+      ctx.fillStyle = topScrim;
+      ctx.fillRect(0, 0, width, topY + tabH + 120);
 
-    ctx.save();
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.roundRect(padX, nextTopY, tabW, tabH, radius);
-    ctx.stroke();
-    ctx.restore();
+      ctx.drawImage(tabCanvas, padX, topY, tabW, tabH);
+    } else {
+      const radius = 22;
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(padX, topY, tabW, tabH, radius);
+      ctx.clip();
+      ctx.fillStyle = 'rgba(13, 15, 20, 0.84)';
+      ctx.fillRect(padX, topY, tabW, tabH);
+      ctx.drawImage(tabCanvas, padX, topY, tabW, tabH);
+      ctx.restore();
+
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(padX, topY, tabW, tabH, radius);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
-  // 6. Subtle Fretz 3D watermark badge
+  // 5. Bottom gradient scrim + large RRSS-ready Song Title (bottom-left) & Badge (bottom-right)
+  const bottomPad = isVertical ? 148 : 66;
+  if (options.showHeader || options.showWatermark) {
+    const scrimH = isVertical ? 460 : 280;
+    const bottomScrim = ctx.createLinearGradient(0, height - scrimH, 0, height);
+    bottomScrim.addColorStop(0, 'rgba(4, 5, 8, 0)');
+    bottomScrim.addColorStop(0.52, 'rgba(4, 5, 8, 0.56)');
+    bottomScrim.addColorStop(1, 'rgba(4, 5, 8, 0.88)');
+    ctx.fillStyle = bottomScrim;
+    ctx.fillRect(0, height - scrimH, width, scrimH);
+  }
+
   if (options.showWatermark) {
     ctx.save();
     const label = 'FRETZ 3D';
@@ -324,20 +329,49 @@ export function drawCompositedStudioFrame(
     const pillW = metrics.width + 32;
     const pillH = isVertical ? 44 : 36;
     const pillX = width - padX - pillW;
-    const pillY = height - (isVertical ? 82 : 52) - pillH;
+    const pillY = height - bottomPad - pillH;
 
-    ctx.fillStyle = 'rgba(12, 14, 19, 0.68)';
+    ctx.fillStyle = 'rgba(12, 14, 19, 0.7)';
     ctx.beginPath();
     ctx.roundRect(pillX, pillY, pillW, pillH, 12);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    ctx.fillStyle = 'rgba(248, 250, 252, 0.86)';
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.9)';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(label, pillX + pillW * 0.5, pillY + pillH * 0.5 + 1);
+    ctx.restore();
+  }
+
+  if (options.showHeader && options.title) {
+    const watermarkReserve = options.showWatermark ? (isVertical ? 210 : 180) : 0;
+    const maxTitleWidth = Math.max(260, width - padX * 2 - watermarkReserve);
+    const sub = [options.artist, options.trackName].filter(Boolean).join(' · ');
+
+    ctx.save();
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'bottom';
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.75)';
+    ctx.shadowBlur = 18;
+    ctx.shadowOffsetY = 4;
+
+    const baseY = height - bottomPad;
+    const subLineH = isVertical ? 38 : 30;
+    const titleY = sub ? baseY - subLineH - 8 : baseY;
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.98)';
+    ctx.font = `800 ${isVertical ? 64 : 54}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
+    ctx.fillText(options.title, padX, titleY, maxTitleWidth);
+
+    if (sub) {
+      ctx.shadowBlur = 10;
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.86)';
+      ctx.font = `600 ${isVertical ? 30 : 25}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
+      ctx.fillText(sub, padX, baseY, maxTitleWidth);
+    }
     ctx.restore();
   }
 }
