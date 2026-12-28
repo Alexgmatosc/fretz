@@ -34,6 +34,7 @@ export interface UserPreferences {
   instrumentModel: InstrumentModelId;
   cameraPreset: CameraPresetId;
   targetFps: 30 | 60;
+  dynamicBackgroundEnabled: boolean;
 }
 
 export function buildSongId(fileName: string, metadata: ScoreMetadata): string {

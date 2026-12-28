@@ -5,6 +5,8 @@ import {
   type InstrumentModelId,
 } from '../fretboard3d/instrumentPresets';
 import { formatTuningSummary } from '../../core/music/TuningHelper';
+import { saveUserPreferences } from '../../store/persistence';
+import { playbackRef } from '../../store/playbackRef';
 import { useAppStore } from '../../store/useAppStore';
 import type { MobileSheet } from './MobileTransportBar';
 
@@ -69,6 +71,8 @@ export function MobileSettingsSheet({
   const loopEndMeasure = useAppStore((s) => s.loopEndMeasure);
   const showChords = useAppStore((s) => s.showChords);
   const setShowChords = useAppStore((s) => s.setShowChords);
+  const dynamicBgEnabled = useAppStore((s) => s.dynamicBackgroundEnabled);
+  const setDynamicBgEnabled = useAppStore((s) => s.setDynamicBackgroundEnabled);
 
   if (sheet === 'none') return null;
 
@@ -406,6 +410,23 @@ export function MobileSettingsSheet({
                 }`}
               >
                 Legend: {showLegend ? 'ON' : 'OFF'}
+              </button>
+              <button
+                type="button"
+                aria-pressed={dynamicBgEnabled}
+                onClick={() => {
+                  const next = !dynamicBgEnabled;
+                  playbackRef.dynamicBackgroundEnabled = next;
+                  setDynamicBgEnabled(next);
+                  void saveUserPreferences({ dynamicBackgroundEnabled: next });
+                }}
+                className={`col-span-2 h-9 rounded-lg border text-xs font-medium ${
+                  dynamicBgEnabled
+                    ? 'border-fuchsia-400/50 bg-fuchsia-500/20 text-fuchsia-100'
+                    : 'border-white/8 bg-[#111215] text-neutral-300'
+                }`}
+              >
+                Dynamic BG: {dynamicBgEnabled ? 'ON' : 'OFF'}
               </button>
             </div>
           </div>

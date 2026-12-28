@@ -1,8 +1,11 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { AlertTriangle, Camera, RotateCcw } from 'lucide-react';
+import { AlertTriangle, Camera, RotateCcw, Sparkles } from 'lucide-react';
 import * as THREE from 'three';
+import { sampleDifficultyBgColor } from '../../core/music/DifficultyAnalyzer';
+import { saveUserPreferences } from '../../store/persistence';
 import { getInterpolatedCurrentMs, playbackRef } from '../../store/playbackRef';
+import { useAppStore } from '../../store/useAppStore';
 import { DynamicStrings } from './DynamicStrings';
 import { FretNumbers } from './FretNumbers';
 import { GlbGuitarModel } from './GlbGuitarModel';
@@ -48,6 +51,82 @@ const CAMERA_OFFSETS: Record<CameraPresetId, readonly [number, number, number]> 
   topdown: [0, 31.0, 0.8],
 };
 
+function DynamicBackdrop({ baseColor, enabled }: { baseColor: string; enabled: boolean }) {
+  const bgRef = useRef<THREE.Color | null>(null);
+  const fogRef = useRef<THREE.Fog | null>(null);
+  const glowRef = useRef<THREE.PointLight | null>(null);
+  const currentIntensity = useRef(0);
+  const rgbScratch = useRef({ r: 0, g: 0, b: 0 });
+  const baseColorObj = useRef(new THREE.Color(baseColor));
+
+  useEffect(() => {
+    baseColorObj.current.set(baseColor);
+    if (!enabled) {
+      currentIntensity.current = 0;
+      bgRef.current?.copy(baseColorObj.current);
+      fogRef.current?.color.copy(baseColorObj.current);
+      if (glowRef.current) {
+        glowRef.current.intensity = 0;
+      }
+    }
+  }, [baseColor, enabled]);
+
+  useFrame((state, delta) => {
+    const bg = bgRef.current;
+    const fog = fogRef.current;
+    if (!bg || !fog) return;
+
+    if (!enabled || !playbackRef.dynamicBackgroundEnabled) {
+      return;
+    }
+
+    const diffs = playbackRef.measureDifficulty;
+    const target =
+      diffs.length > 0
+        ? (diffs[Math.max(0, Math.min(diffs.length - 1, playbackRef.currentMeasure))] ?? 0)
+        : 0;
+
+    // React briskly when entering intense solos, calm down smoothly afterward
+    const rate = target > currentIntensity.current ? 3.2 : 1.4;
+    const alpha = 1 - Math.exp(-Math.min(0.08, delta) * rate);
+    currentIntensity.current = THREE.MathUtils.lerp(currentIntensity.current, target, alpha);
+
+    const intensity = currentIntensity.current;
+    const pulseSpeed = 1.0 + intensity * 3.8;
+    const pulse = 0.5 + 0.5 * Math.sin(state.clock.elapsedTime * pulseSpeed);
+    const modulated = Math.max(0, Math.min(1, intensity + (pulse - 0.5) * 0.08 * intensity));
+
+    const rgb = sampleDifficultyBgColor(modulated, rgbScratch.current);
+    bg.setRGB(rgb.r / 255, rgb.g / 255, rgb.b / 255);
+    fog.color.copy(bg);
+
+    if (glowRef.current) {
+      glowRef.current.intensity = 0.25 + intensity * (0.95 + pulse * 0.55);
+      if (intensity > 0.6) {
+        glowRef.current.color.set('#fb7185');
+      } else if (intensity > 0.3) {
+        glowRef.current.color.set('#a78bfa');
+      } else {
+        glowRef.current.color.set('#38bdf8');
+      }
+    }
+  });
+
+  return (
+    <>
+      <color ref={bgRef} attach="background" args={[baseColor]} />
+      <fog ref={fogRef} attach="fog" args={[baseColor, 38, 85]} />
+      <pointLight
+        ref={glowRef}
+        position={[12, 16, -6]}
+        intensity={enabled ? 0.35 : 0}
+        color="#38bdf8"
+        distance={55}
+      />
+    </>
+  );
+}
+
 /**
  * Throttles R3F's `frameloop="demand"` rendering so the laptop stays cool:
  * - While playing: caps at chosen FPS (30 Eco or 60 Normal).
@@ -60,12 +139,14 @@ function ThermalController({
   instrumentModel,
   stringCount,
   isVerticalView,
+  dynamicBgEnabled,
 }: {
   targetFps: 30 | 60;
   cameraPreset: CameraPresetId;
   instrumentModel: InstrumentModelId;
   stringCount: number;
   isVerticalView: boolean;
+  dynamicBgEnabled: boolean;
 }) {
   const { invalidate } = useThree();
   const burstUntilRef = useRef(0);
@@ -74,7 +155,15 @@ function ThermalController({
   useEffect(() => {
     burstUntilRef.current = performance.now() + 900;
     invalidate();
-  }, [cameraPreset, instrumentModel, stringCount, targetFps, isVerticalView, invalidate]);
+  }, [
+    cameraPreset,
+    instrumentModel,
+    stringCount,
+    targetFps,
+    isVerticalView,
+    dynamicBgEnabled,
+    invalidate,
+  ]);
 
   useEffect(() => {
     const minFrameMs = 1000 / targetFps;
@@ -294,7 +383,16 @@ export function FretboardScene({
   const [contextLost, setContextLost] = useState(false);
   const [canvasKey, setCanvasKey] = useState(0);
   const [isPortraitViewport, setIsPortraitViewport] = useState<boolean>(getIsPortraitViewport);
+  const dynamicBgEnabled = useAppStore((s) => s.dynamicBackgroundEnabled);
+  const setDynamicBgEnabled = useAppStore((s) => s.setDynamicBackgroundEnabled);
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const handleToggleDynamicBg = useCallback(() => {
+    const next = !useAppStore.getState().dynamicBackgroundEnabled;
+    playbackRef.dynamicBackgroundEnabled = next;
+    setDynamicBgEnabled(next);
+    void saveUserPreferences({ dynamicBackgroundEnabled: next });
+  }, [setDynamicBgEnabled]);
 
   useEffect(() => {
     const handleResize = () => {
@@ -391,9 +489,24 @@ export function FretboardScene({
         </div>
       )}
 
-      {/* Top-right HUD: FPS cap + Camera Angle Presets */}
+      {/* Top-right HUD: Dynamic BG + FPS cap + Camera Angle Presets */}
       {!compactHud && (
         <div className="absolute top-2.5 right-3 z-10 flex items-center gap-1.5">
+          <button
+            type="button"
+            aria-pressed={dynamicBgEnabled}
+            onClick={handleToggleDynamicBg}
+            title="Dynamic background reactive to song difficulty"
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-medium backdrop-blur-md transition ${
+              dynamicBgEnabled
+                ? 'border-fuchsia-400/50 bg-fuchsia-500/20 text-fuchsia-100'
+                : 'border-white/10 bg-black/60 text-neutral-400 hover:text-neutral-100'
+            }`}
+          >
+            <Sparkles className="h-3 w-3" aria-hidden="true" />
+            <span>Dynamic BG</span>
+          </button>
+
           <div
             className="flex items-center gap-0.5 rounded-lg border border-white/10 bg-black/60 p-0.5 font-mono text-[10px] backdrop-blur-md"
             title="3D frame rate limit"
@@ -485,8 +598,7 @@ export function FretboardScene({
               far: 160,
             }}
           >
-            <color attach="background" args={[preset.backdropColor]} />
-            <fog attach="fog" args={[preset.backdropColor, 38, 85]} />
+            <DynamicBackdrop baseColor={preset.backdropColor} enabled={dynamicBgEnabled} />
 
             <ambientLight intensity={1.15} />
             <directionalLight position={[8, 26, 12]} intensity={1.8} />
@@ -499,6 +611,7 @@ export function FretboardScene({
               instrumentModel={effectiveModelId}
               stringCount={stringCount}
               isVerticalView={isVerticalView}
+              dynamicBgEnabled={dynamicBgEnabled}
             />
             <SmartCamera
               cameraPreset={cameraPreset}

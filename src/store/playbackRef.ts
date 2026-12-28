@@ -1,8 +1,11 @@
 import type { MeasureInfo, NoteEvent, PlaybackStateSnapshot } from '../core/engine/types';
+import { analyzeTrackDifficulty } from '../core/music/DifficultyAnalyzer';
 
 export interface HighFreqPlaybackState extends PlaybackStateSnapshot {
   playbackSpeed: number;
   lastSyncPerfMs: number;
+  measureDifficulty: number[];
+  dynamicBackgroundEnabled: boolean;
 }
 
 /**
@@ -27,6 +30,8 @@ export const playbackRef: HighFreqPlaybackState = {
   playbackSpeed: 1.0,
   lastSyncPerfMs: 0,
   lastUpdatedAt: 0,
+  measureDifficulty: [],
+  dynamicBackgroundEnabled: true,
 };
 
 /**
@@ -55,6 +60,7 @@ export function resetPlaybackRef(): void {
   playbackRef.upcomingNotes = [];
   playbackRef.trackNotes = [];
   playbackRef.measures = [];
+  playbackRef.measureDifficulty = [];
   playbackRef.isPlaying = false;
   playbackRef.selectedTrackIndex = 0;
   playbackRef.playbackSpeed = 1.0;
@@ -65,6 +71,7 @@ export function resetPlaybackRef(): void {
 export function setPlaybackTrackData(trackNotes: NoteEvent[], measures: MeasureInfo[]): void {
   playbackRef.trackNotes = trackNotes;
   playbackRef.measures = measures;
+  playbackRef.measureDifficulty = analyzeTrackDifficulty(trackNotes, measures);
   playbackRef.lastUpdatedAt = performance.now();
 }
 
