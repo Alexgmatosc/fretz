@@ -26,12 +26,8 @@ import { getInterpolatedCurrentMs, playbackRef } from '../../store/playbackRef';
 import { useAppStore } from '../../store/useAppStore';
 import type { InstrumentModelId } from '../fretboard3d/instrumentPresets';
 import { ScrollingTabCanvas } from '../tab2d/ScrollingTabCanvas';
-import {
-  SAFE_ZONE_OPTIONS,
-  SAFE_ZONE_SPECS,
-  SafeZoneOverlay,
-  type SafeZonePresetId,
-} from './SafeZoneOverlay';
+import { SafeZoneOverlay } from './SafeZoneOverlay';
+import { SAFE_ZONE_OPTIONS, SAFE_ZONE_SPECS, type SafeZonePresetId } from './safeZoneSpecs';
 import { StudioFretboardStage } from './StudioFretboardStage';
 
 interface VideoExportStudioModalProps {

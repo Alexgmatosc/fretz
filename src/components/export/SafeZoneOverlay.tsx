@@ -1,209 +1,130 @@
-export type SafeZonePresetId = 'off' | 'universal' | 'tiktok' | 'reels' | 'shorts';
-
-export interface SafeZoneSpec {
-  id: Exclude<SafeZonePresetId, 'off'>;
-  label: string;
-  sourceNote: string;
-  /** Percentages of a 1080×1920 (9:16) frame */
-  topPct: number;
-  bottomPct: number;
-  leftPct: number;
-  rightPct: number;
-  topPx: number;
-  bottomPx: number;
-  leftPx: number;
-  rightPx: number;
-  /** Optional lower-right action button rail (e.g. TikTok likes/comments/share) */
-  rightRail?: {
-    widthPct: number;
-    widthPx: number;
-    startTopPct: number;
-    startTopPx: number;
-  };
-  /** Optional profile/feed crop guide (Instagram Reels) */
-  showFeedCropGuide?: boolean;
-}
-
-/**
- * Source-verified 9:16 (1080×1920) safe-zone specifications:
- * - TikTok Ads Manager: top 240px, bottom 660px, left/right 120px, right UI stack 180px wide from y=840px.
- * - Meta / Instagram Reels: top 14% (~269px), bottom 35% (~672px), sides 6% (~65px).
- * - Google / YouTube Shorts: top 288px (15%), bottom 672px (35%), left 48px, right 192px.
- * - Universal: exact intersection of all three (768×960px).
- */
-export const SAFE_ZONE_SPECS: Record<Exclude<SafeZonePresetId, 'off'>, SafeZoneSpec> = {
-  universal: {
-    id: 'universal',
-    label: 'Universal',
-    sourceNote: 'Safe box 768×960px across TikTok, Reels & Shorts',
-    topPx: 288,
-    bottomPx: 672,
-    leftPx: 120,
-    rightPx: 192,
-    topPct: (288 / 1920) * 100,
-    bottomPct: (672 / 1920) * 100,
-    leftPct: (120 / 1080) * 100,
-    rightPct: (192 / 1080) * 100,
-  },
-  tiktok: {
-    id: 'tiktok',
-    label: 'TikTok',
-    sourceNote: 'TikTok Ads Manager spec (1080×1920)',
-    topPx: 240,
-    bottomPx: 660,
-    leftPx: 120,
-    rightPx: 120,
-    topPct: (240 / 1920) * 100,
-    bottomPct: (660 / 1920) * 100,
-    leftPct: (120 / 1080) * 100,
-    rightPct: (120 / 1080) * 100,
-    rightRail: {
-      widthPx: 180,
-      widthPct: (180 / 1080) * 100,
-      startTopPx: 840,
-      startTopPct: (840 / 1920) * 100,
-    },
-  },
-  reels: {
-    id: 'reels',
-    label: 'Reels',
-    sourceNote: 'Meta Reels spec: 14% top, 35% bottom, 6% sides',
-    topPx: 269,
-    bottomPx: 672,
-    leftPx: 65,
-    rightPx: 65,
-    topPct: 14,
-    bottomPct: 35,
-    leftPct: 6,
-    rightPct: 6,
-    showFeedCropGuide: true,
-  },
-  shorts: {
-    id: 'shorts',
-    label: 'Shorts',
-    sourceNote: 'Google / YouTube Shorts spec (840×960px)',
-    topPx: 288,
-    bottomPx: 672,
-    leftPx: 48,
-    rightPx: 192,
-    topPct: (288 / 1920) * 100,
-    bottomPct: (672 / 1920) * 100,
-    leftPct: (48 / 1080) * 100,
-    rightPct: (192 / 1080) * 100,
-  },
-};
-
-export const SAFE_ZONE_OPTIONS: Array<{ id: SafeZonePresetId; label: string }> = [
-  { id: 'off', label: 'Off' },
-  { id: 'universal', label: 'All' },
-  { id: 'tiktok', label: 'TikTok' },
-  { id: 'reels', label: 'Reels' },
-  { id: 'shorts', label: 'Shorts' },
-];
+import { Heart, MessageCircle, Send } from 'lucide-react';
+import { SAFE_ZONE_SPECS, type SafeZonePresetId } from './safeZoneSpecs';
 
 interface SafeZoneOverlayProps {
   preset: SafeZonePresetId;
 }
 
 /**
- * Preview-only guide overlay showing real platform UI obstruction zones.
+ * Builds an SVG path in a 1080×1920 coordinate system representing the
+ * rounded L-notched organic safe zone (leaving the top bar, bottom caption strip,
+ * and lower-right Like/Comment/Share icon column clearly shaded).
+ */
+function buildNotchedSafePath(spec: (typeof SAFE_ZONE_SPECS)[Exclude<SafeZonePresetId, 'off'>]) {
+  const W = 1080;
+  const H = 1920;
+  const xL = (spec.leftPct / 100) * W;
+  const xR = W - (spec.rightPct / 100) * W;
+  const xNotch = W - (spec.notchWidthPct / 100) * W;
+  const yT = (spec.topPct / 100) * H;
+  const yB = H - (spec.bottomPct / 100) * H;
+  const yNotch = (spec.notchStartYPct / 100) * H;
+  const r = 36;
+
+  return [
+    `M ${xL + r} ${yT}`,
+    `H ${xR - r}`,
+    `Q ${xR} ${yT} ${xR} ${yT + r}`,
+    `V ${yNotch - r}`,
+    `Q ${xR} ${yNotch} ${xR - r} ${yNotch}`,
+    `H ${xNotch + r}`,
+    `Q ${xNotch} ${yNotch} ${xNotch} ${yNotch + r}`,
+    `V ${yB - r}`,
+    `Q ${xNotch} ${yB} ${xNotch - r} ${yB}`,
+    `H ${xL + r}`,
+    `Q ${xL} ${yB} ${xL} ${yB - r}`,
+    `V ${yT + r}`,
+    `Q ${xL} ${yT} ${xL + r} ${yT}`,
+    'Z',
+  ].join(' ');
+}
+
+/**
+ * Preview-only guide overlay showing realistic organic platform UI zones.
  * Never rendered onto the exported video compositor canvas.
  */
 export function SafeZoneOverlay({ preset }: SafeZoneOverlayProps) {
   if (preset === 'off') return null;
 
   const spec = SAFE_ZONE_SPECS[preset];
-  const maskClass = 'bg-rose-500/22 backdrop-brightness-90';
-  const labelClass =
-    'rounded bg-rose-950/90 px-1.5 py-0.5 font-mono text-[8px] font-semibold tracking-wide text-rose-200 border border-rose-400/35';
+  const innerPath = buildNotchedSafePath(spec);
+  const outerAndInnerPath = `M 0 0 H 1080 V 1920 H 0 Z ${innerPath}`;
+  const iconCenterRightPct = spec.notchWidthPct * 0.5;
+  const iconAreaTopPct = spec.notchStartYPct + 2.5;
+  const iconAreaHeightPct = 100 - spec.bottomPct - spec.notchStartYPct - 5;
 
   return (
     <div
       aria-hidden="true"
       className="pointer-events-none absolute inset-0 z-30 overflow-hidden select-none"
     >
-      {/* Top unsafe bar */}
+      {/* Shaded organic UI mask (evenodd cutout) + crisp emerald border */}
+      <svg
+        viewBox="0 0 1080 1920"
+        preserveAspectRatio="none"
+        className="absolute inset-0 h-full w-full"
+      >
+        <path d={outerAndInnerPath} fill="rgba(4, 6, 10, 0.58)" fillRule="evenodd" />
+        <path
+          d={innerPath}
+          fill="none"
+          stroke="rgba(74, 222, 128, 0.85)"
+          strokeWidth="5"
+          strokeLinejoin="round"
+        />
+      </svg>
+
+      {/* Top label */}
       <div
-        className={`absolute inset-x-0 top-0 flex items-center justify-center border-b border-dashed border-rose-300/70 ${maskClass}`}
+        className="absolute inset-x-0 top-0 flex items-center justify-center"
         style={{ height: `${spec.topPct}%` }}
       >
-        <span className={labelClass}>TOP {spec.topPx}px</span>
-      </div>
-
-      {/* Bottom unsafe bar (caption, handle, sound, CTA) */}
-      <div
-        className={`absolute inset-x-0 bottom-0 flex items-center justify-center border-t border-dashed border-rose-300/70 ${maskClass}`}
-        style={{ height: `${spec.bottomPct}%` }}
-      >
-        <span className={labelClass}>
-          {spec.label.toUpperCase()} UI · BOTTOM {spec.bottomPx}px
+        <span className="rounded bg-black/65 px-2 py-0.5 font-mono text-[8px] font-semibold tracking-wider text-emerald-300/95 uppercase">
+          {spec.label} Safe Zone · Top {spec.topPx}px
         </span>
       </div>
 
-      {/* Left side margin */}
+      {/* Right-hand engagement icon silhouettes inside the lower-right notch */}
       <div
-        className={`absolute left-0 border-r border-dashed border-rose-300/60 ${maskClass}`}
+        className="absolute flex -translate-x-1/2 flex-col items-center justify-around text-emerald-300/75"
         style={{
-          top: `${spec.topPct}%`,
-          bottom: `${spec.bottomPct}%`,
-          width: `${spec.leftPct}%`,
-        }}
-      />
-
-      {/* Right side margin */}
-      <div
-        className={`absolute right-0 flex items-center justify-center border-l border-dashed border-rose-300/60 ${maskClass}`}
-        style={{
-          top: `${spec.topPct}%`,
-          bottom: `${spec.bottomPct}%`,
-          width: `${spec.rightPct}%`,
+          right: `${iconCenterRightPct - 2.2}%`,
+          top: `${iconAreaTopPct}%`,
+          height: `${Math.max(10, iconAreaHeightPct)}%`,
         }}
       >
-        <span className={`${labelClass} -rotate-90 whitespace-nowrap`}>R {spec.rightPx}px</span>
+        <Heart className="h-4 w-4 stroke-[1.75]" />
+        <MessageCircle className="h-4 w-4 stroke-[1.75]" />
+        <Send className="h-4 w-4 stroke-[1.75]" />
       </div>
 
-      {/* TikTok specific lower-right engagement button stack (180px wide from y=840px) */}
-      {spec.rightRail && (
-        <div
-          className="absolute right-0 border-t border-l border-dashed border-amber-300/80 bg-amber-500/20"
-          style={{
-            top: `${spec.rightRail.startTopPct}%`,
-            bottom: `${spec.bottomPct}%`,
-            width: `${spec.rightRail.widthPct}%`,
-          }}
-        >
-          <span className="absolute top-1 right-1 rounded border border-amber-300/40 bg-amber-950/90 px-1 py-0.5 font-mono text-[7px] font-semibold text-amber-200">
-            UI {spec.rightRail.widthPx}px
-          </span>
+      {/* Bottom caption / profile skeleton guide */}
+      <div
+        className="absolute inset-x-0 bottom-0 flex flex-col justify-center gap-1.5 px-[6%]"
+        style={{ height: `${spec.bottomPct}%` }}
+      >
+        <div className="flex items-center gap-2">
+          <div className="h-4 w-4 shrink-0 rounded-full bg-emerald-400/75" />
+          <div className="h-1.5 w-[56%] rounded-full bg-emerald-400/60" />
         </div>
-      )}
+        <div className="ml-6 h-1.5 w-[64%] rounded-full bg-emerald-400/45" />
+        <div className="ml-6 h-1.5 w-[44%] rounded-full bg-emerald-400/35" />
+        <span className="mt-1 self-start rounded bg-black/65 px-1.5 py-0.5 font-mono text-[7px] font-semibold text-emerald-200/85">
+          CAPTION &amp; UI · {spec.bottomPx}px
+        </span>
+      </div>
 
-      {/* Instagram Reels 4:5 Feed crop guide (1080×1350 centered) */}
+      {/* Instagram Reels 4:5 Feed crop reference */}
       {spec.showFeedCropGuide && (
         <div
-          className="absolute inset-x-0 border-y border-dotted border-sky-300/65"
+          className="absolute inset-x-[4.5%] border-y border-dotted border-sky-300/55"
           style={{ top: '14.84%', bottom: '14.84%' }}
         >
-          <span className="absolute top-1 left-2 rounded bg-sky-950/85 px-1 py-0.5 font-mono text-[7px] text-sky-200">
+          <span className="absolute top-1 right-2 rounded bg-sky-950/80 px-1 py-0.5 font-mono text-[7px] text-sky-200">
             4:5 Feed
           </span>
         </div>
       )}
-
-      {/* Crisp emerald outline of the true safe zone */}
-      <div
-        className="absolute border border-emerald-400/75"
-        style={{
-          top: `${spec.topPct}%`,
-          bottom: `${spec.bottomPct}%`,
-          left: `${spec.leftPct}%`,
-          right: `${spec.rightPct}%`,
-        }}
-      >
-        <span className="absolute top-1 left-1.5 rounded bg-emerald-950/85 px-1.5 py-0.5 font-mono text-[8px] font-semibold text-emerald-200">
-          SAFE · {spec.label}
-        </span>
-      </div>
     </div>
   );
 }
