@@ -19,15 +19,19 @@ import {
   type InstrumentModelId,
 } from './instrumentPresets';
 
-const GUITAR_DIAGONAL_Y = -0.34;
-const COS_Y = Math.cos(GUITAR_DIAGONAL_Y);
-const SIN_Y = Math.sin(GUITAR_DIAGONAL_Y);
+const DESKTOP_GUITAR_DIAGONAL_Y = -0.34; // ~19.5° gentle diagonal for landscape
+const PORTRAIT_GUITAR_DIAGONAL_Y = -0.84; // ~48° steeper diagonal for mobile/vertical screens
 
-function localXToWorld(localX: number): { x: number; z: number } {
+function localXToWorld(localX: number, diagonalY: number): { x: number; z: number } {
   return {
-    x: localX * COS_Y,
-    z: -localX * SIN_Y,
+    x: localX * Math.cos(diagonalY),
+    z: -localX * Math.sin(diagonalY),
   };
+}
+
+function getIsPortraitViewport(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.innerHeight > window.innerWidth || window.innerWidth < 768;
 }
 
 const CAMERA_PRESETS: Array<{ id: CameraPresetId; label: string }> = [
@@ -55,11 +59,13 @@ function ThermalController({
   cameraPreset,
   instrumentModel,
   stringCount,
+  isVerticalView,
 }: {
   targetFps: 30 | 60;
   cameraPreset: CameraPresetId;
   instrumentModel: InstrumentModelId;
   stringCount: number;
+  isVerticalView: boolean;
 }) {
   const { invalidate } = useThree();
   const burstUntilRef = useRef(0);
@@ -68,7 +74,7 @@ function ThermalController({
   useEffect(() => {
     burstUntilRef.current = performance.now() + 900;
     invalidate();
-  }, [cameraPreset, instrumentModel, stringCount, targetFps, invalidate]);
+  }, [cameraPreset, instrumentModel, stringCount, targetFps, isVerticalView, invalidate]);
 
   useEffect(() => {
     const minFrameMs = 1000 / targetFps;
@@ -101,6 +107,8 @@ function ThermalController({
 
 interface SmartCameraProps {
   cameraPreset: CameraPresetId;
+  diagonalY: number;
+  isVerticalView: boolean;
 }
 
 /**
@@ -161,7 +169,7 @@ function measurePhraseWindowX(currentMs: number): {
   return { minX, maxX, count };
 }
 
-function SmartCamera({ cameraPreset }: SmartCameraProps) {
+function SmartCamera({ cameraPreset, diagonalY, isVerticalView }: SmartCameraProps) {
   const { camera } = useThree();
   const currentFocusX = useRef(getFretCenterX(5));
   const currentZoom = useRef(1.0);
@@ -230,11 +238,14 @@ function SmartCamera({ cameraPreset }: SmartCameraProps) {
 
     const slideAlpha = 1 - Math.exp(-safeDelta * lateralRate);
     currentFocusX.current = THREE.MathUtils.lerp(currentFocusX.current, desiredLocalX, slideAlpha);
-    const worldFocus = localXToWorld(currentFocusX.current);
+    const worldFocus = localXToWorld(currentFocusX.current, diagonalY);
 
     const [ox, oy, oz] = CAMERA_OFFSETS[cameraPreset];
+    const verticalScale =
+      isVerticalView && (cameraPreset === 'focus' || cameraPreset === 'instrument') ? 1.12 : 1.0;
     const zoomScale =
-      cameraPreset === 'focus' || cameraPreset === 'pov' ? currentZoom.current : 1.0;
+      (cameraPreset === 'focus' || cameraPreset === 'pov' ? currentZoom.current : 1.0) *
+      verticalScale;
     targetOffset.current.set(ox * zoomScale, oy * zoomScale, oz * zoomScale);
     const presetAlpha = 1 - Math.exp(-safeDelta * 6.5);
     offsetVec.current.lerp(targetOffset.current, presetAlpha);
@@ -282,7 +293,23 @@ export function FretboardScene({
 }: FretboardSceneProps) {
   const [contextLost, setContextLost] = useState(false);
   const [canvasKey, setCanvasKey] = useState(0);
+  const [isPortraitViewport, setIsPortraitViewport] = useState<boolean>(getIsPortraitViewport);
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const handleResize = () => {
+      setIsPortraitViewport(getIsPortraitViewport());
+    };
+    window.addEventListener('resize', handleResize);
+    window.addEventListener('orientationchange', handleResize);
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('orientationchange', handleResize);
+    };
+  }, []);
+
+  const isVerticalView = compactHud || isPortraitViewport;
+  const diagonalY = isVerticalView ? PORTRAIT_GUITAR_DIAGONAL_Y : DESKTOP_GUITAR_DIAGONAL_Y;
 
   const handleRetry3D = useCallback(() => {
     setContextLost(false);
@@ -321,6 +348,7 @@ export function FretboardScene({
   const useGlbModel = Boolean(preset.isGlbModel && stringCount === 6);
   const initialWorld = localXToWorld(
     cameraPreset === 'focus' || cameraPreset === 'pov' ? getFretCenterX(5) : 11.0,
+    diagonalY,
   );
   const [ix, iy, iz] = CAMERA_OFFSETS[cameraPreset];
 
@@ -470,10 +498,15 @@ export function FretboardScene({
               cameraPreset={cameraPreset}
               instrumentModel={effectiveModelId}
               stringCount={stringCount}
+              isVerticalView={isVerticalView}
             />
-            <SmartCamera cameraPreset={cameraPreset} />
+            <SmartCamera
+              cameraPreset={cameraPreset}
+              diagonalY={diagonalY}
+              isVerticalView={isVerticalView}
+            />
 
-            <group rotation={[0, GUITAR_DIAGONAL_Y, 0]}>
+            <group rotation={[0, diagonalY, 0]}>
               {useGlbModel ? (
                 <Suspense fallback={<NeckMesh stringCount={stringCount} preset={preset} />}>
                   <GlbGuitarModel />
@@ -487,11 +520,7 @@ export function FretboardScene({
               <DynamicStrings stringCount={stringCount} preset={preset} />
               <NoteMarkers stringCount={stringCount} />
               <LeapingCometOrbs stringCount={stringCount} />
-              <FretNumbers
-                stringCount={stringCount}
-                tuning={tuning}
-                uprightRotation={-GUITAR_DIAGONAL_Y}
-              />
+              <FretNumbers stringCount={stringCount} tuning={tuning} uprightRotation={-diagonalY} />
             </group>
           </Canvas>
         </WebGLErrorBoundary>
