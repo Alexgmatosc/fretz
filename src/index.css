@@ -1,0 +1,47 @@
+@import 'tailwindcss';
+
+:root {
+  color-scheme: dark;
+  --surface-canvas: #141518;
+  --surface-elevated: #1c1e23;
+  --surface-raised: #24262d;
+  --border-subtle: rgba(255, 255, 255, 0.11);
+  --accent-play: #2d8cff;
+  --accent-note: #f59e0b;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  background-color: var(--surface-canvas);
+  color: #f3f4f6;
+}
+
+/* Crisp accessible keyboard focus indicator (modern-web-guidance) */
+:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+/* Respect reduced motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Forced colors (High Contrast) support */
+@media (forced-colors: active) {
+  [role='toolbar'] button,
+  [role='toolbar'] [role='separator'] {
+    border: 1px solid ButtonText;
+  }
+  [aria-pressed='true'] {
+    background-color: Highlight;
+    color: HighlightText;
+  }
+}

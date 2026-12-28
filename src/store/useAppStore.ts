@@ -1,0 +1,191 @@
+import { create } from 'zustand';
+import { DEFAULT_SOUNDFONT } from '../core/engine/soundFonts';
+import type {
+  ChordEvent,
+  MeasureInfo,
+  PlayerStatus,
+  ScoreMetadata,
+  SpeedTrainerConfig,
+  TrackInfo,
+} from '../core/engine/types';
+
+interface AppState {
+  status: PlayerStatus;
+  fileName: string | null;
+  errorMessage: string | null;
+  soundFontReady: boolean;
+  soundFontProgress: number; // 0..100
+  activeSoundFontId: string;
+  activeSoundFontLabel: string;
+  layeredSoundFonts: string[];
+  metadata: ScoreMetadata | null;
+  measures: MeasureInfo[];
+  tracks: TrackInfo[];
+  selectedTrackIndex: number;
+  currentMeasure: number; // discrete updates only (on measure boundary)
+  currentChord: ChordEvent | null; // discrete updates only (on chord change)
+  noteCountByTrack: Record<number, number>;
+
+  // Practice suite (v0.2.0)
+  playbackSpeed: number; // 0.25 - 1.50
+  metronomeEnabled: boolean;
+  countInEnabled: boolean;
+  transposeSemitones: number; // -6 to +6
+  loopStartMeasure: number | null;
+  loopEndMeasure: number | null;
+  speedTrainer: SpeedTrainerConfig;
+
+  // UI toggles
+  mixerOpen: boolean;
+  showDiagnostics: boolean;
+
+  setStatus: (status: PlayerStatus) => void;
+  setFileName: (fileName: string | null) => void;
+  setError: (message: string | null) => void;
+  setSoundFontProgress: (progress: number, ready?: boolean) => void;
+  setActiveSoundFont: (id: string, label: string) => void;
+  addLayeredSoundFont: (label: string) => void;
+  clearLayeredSoundFonts: () => void;
+  setScoreLoaded: (
+    metadata: ScoreMetadata,
+    measures: MeasureInfo[],
+    tracks: TrackInfo[],
+    noteCountByTrack: Record<number, number>,
+  ) => void;
+  setSelectedTrackIndex: (index: number) => void;
+  setCurrentMeasure: (measure: number) => void;
+  setCurrentChord: (chord: ChordEvent | null) => void;
+  updateTrackState: (
+    index: number,
+    patch: Partial<Pick<TrackInfo, 'volume' | 'isMuted' | 'isSolo'>>,
+  ) => void;
+
+  setPlaybackSpeed: (speed: number) => void;
+  setMetronomeEnabled: (enabled: boolean) => void;
+  setCountInEnabled: (enabled: boolean) => void;
+  setTransposeSemitones: (semitones: number) => void;
+  setLoopRange: (startMeasure: number | null, endMeasure: number | null) => void;
+  updateSpeedTrainer: (patch: Partial<SpeedTrainerConfig>) => void;
+  setMixerOpen: (open: boolean) => void;
+  setShowDiagnostics: (show: boolean) => void;
+  resetScore: () => void;
+}
+
+const DEFAULT_SPEED_TRAINER: SpeedTrainerConfig = {
+  enabled: false,
+  startSpeed: 0.6,
+  targetSpeed: 1.0,
+  step: 0.05,
+  everyLoops: 2,
+  completedLoops: 0,
+};
+
+export const useAppStore = create<AppState>((set) => ({
+  status: 'idle',
+  fileName: null,
+  errorMessage: null,
+  soundFontReady: false,
+  soundFontProgress: 0,
+  activeSoundFontId: DEFAULT_SOUNDFONT.id,
+  activeSoundFontLabel: DEFAULT_SOUNDFONT.shortName,
+  layeredSoundFonts: [],
+  metadata: null,
+  measures: [],
+  tracks: [],
+  selectedTrackIndex: 0,
+  currentMeasure: 0,
+  currentChord: null,
+  noteCountByTrack: {},
+
+  playbackSpeed: 1.0,
+  metronomeEnabled: false,
+  countInEnabled: false,
+  transposeSemitones: 0,
+  loopStartMeasure: null,
+  loopEndMeasure: null,
+  speedTrainer: { ...DEFAULT_SPEED_TRAINER },
+
+  mixerOpen: false,
+  showDiagnostics: false,
+
+  setStatus: (status) => set({ status }),
+  setFileName: (fileName) => set({ fileName }),
+  setError: (errorMessage) => set({ errorMessage, status: errorMessage ? 'error' : 'idle' }),
+  setSoundFontProgress: (soundFontProgress, ready = false) =>
+    set((state) => ({
+      soundFontProgress,
+      soundFontReady: ready ? true : soundFontProgress === 0 ? false : state.soundFontReady,
+    })),
+  setActiveSoundFont: (activeSoundFontId, activeSoundFontLabel) =>
+    set({
+      activeSoundFontId,
+      activeSoundFontLabel,
+      layeredSoundFonts: [],
+      soundFontReady: false,
+      soundFontProgress: 0,
+    }),
+  addLayeredSoundFont: (label) =>
+    set((state) => ({
+      layeredSoundFonts: [...state.layeredSoundFonts, label],
+    })),
+  clearLayeredSoundFonts: () => set({ layeredSoundFonts: [] }),
+  setScoreLoaded: (metadata, measures, tracks, noteCountByTrack) =>
+    set({
+      metadata,
+      measures,
+      tracks,
+      noteCountByTrack,
+      selectedTrackIndex: tracks[0]?.index ?? 0,
+      currentMeasure: 0,
+      currentChord: null,
+      loopStartMeasure: null,
+      loopEndMeasure: null,
+      playbackSpeed: 1.0,
+      transposeSemitones: 0,
+      speedTrainer: { ...DEFAULT_SPEED_TRAINER },
+      errorMessage: null,
+      status: 'ready',
+    }),
+  setSelectedTrackIndex: (selectedTrackIndex) => set({ selectedTrackIndex }),
+  setCurrentMeasure: (currentMeasure) => set({ currentMeasure }),
+  setCurrentChord: (currentChord) => set({ currentChord }),
+  updateTrackState: (index, patch) =>
+    set((state) => ({
+      tracks: state.tracks.map((track) => (track.index === index ? { ...track, ...patch } : track)),
+    })),
+
+  setPlaybackSpeed: (playbackSpeed) =>
+    set({ playbackSpeed: Math.max(0.25, Math.min(1.5, Math.round(playbackSpeed * 100) / 100)) }),
+  setMetronomeEnabled: (metronomeEnabled) => set({ metronomeEnabled }),
+  setCountInEnabled: (countInEnabled) => set({ countInEnabled }),
+  setTransposeSemitones: (transposeSemitones) =>
+    set({ transposeSemitones: Math.max(-6, Math.min(6, Math.round(transposeSemitones))) }),
+  setLoopRange: (loopStartMeasure, loopEndMeasure) =>
+    set((state) => ({
+      loopStartMeasure,
+      loopEndMeasure,
+      speedTrainer: { ...state.speedTrainer, completedLoops: 0 },
+    })),
+  updateSpeedTrainer: (patch) =>
+    set((state) => ({
+      speedTrainer: { ...state.speedTrainer, ...patch },
+    })),
+  setMixerOpen: (mixerOpen) => set({ mixerOpen }),
+  setShowDiagnostics: (showDiagnostics) => set({ showDiagnostics }),
+  resetScore: () =>
+    set({
+      status: 'idle',
+      fileName: null,
+      errorMessage: null,
+      metadata: null,
+      measures: [],
+      tracks: [],
+      selectedTrackIndex: 0,
+      currentMeasure: 0,
+      currentChord: null,
+      noteCountByTrack: {},
+      loopStartMeasure: null,
+      loopEndMeasure: null,
+      speedTrainer: { ...DEFAULT_SPEED_TRAINER },
+    }),
+}));

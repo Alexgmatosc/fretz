@@ -1,0 +1,590 @@
+import { AlphaTabApi, ScrollMode, Settings, model, synth } from '@coderline/alphatab';
+import {
+  buildTempoSegments,
+  computeBeatInMeasure,
+  findMeasureAtMs,
+  queryNoteWindow,
+  ticksToMs,
+  type TempoChangePoint,
+} from './PlaybackClock';
+import type {
+  ChordEvent,
+  LoadedScoreData,
+  MeasureInfo,
+  NoteEvent,
+  ScoreMetadata,
+  TrackInfo,
+} from './types';
+import { findChordAtMs, resolveTrackChords } from '../music/ChordResolver';
+import { applyFingerHeuristic } from '../music/FingerHeuristic';
+import { getNormalizedTuning, midiToNoteName } from '../music/TuningHelper';
+
+import { DEFAULT_SOUNDFONT } from './soundFonts';
+
+const DEFAULT_LOOKAHEAD_MS = 450;
+const DEFAULT_SOUNDFONT_URL = DEFAULT_SOUNDFONT.url;
+
+export interface AlphaTabBridgeCallbacks {
+  onScoreLoaded?: (data: LoadedScoreData) => void;
+  onSoundFontProgress?: (percent: number, loaded: boolean) => void;
+  onPlayerReady?: () => void;
+  onPlaybackStateChange?: (isPlaying: boolean) => void;
+  onMeasureChange?: (measureIndex: number) => void;
+  onChordChange?: (chord: ChordEvent | null) => void;
+  onLoopCompleted?: () => void;
+  onPositionTick?: (snapshot: {
+    currentMs: number;
+    currentTick: number;
+    endMs: number;
+    endTick: number;
+    currentMeasure: number;
+    currentBeatInMeasure: number;
+    beatsPerMeasure: number;
+    activeNotes: NoteEvent[];
+    upcomingNotes: NoteEvent[];
+  }) => void;
+  onError?: (error: Error) => void;
+}
+
+export interface AlphaTabBridgeOptions {
+  /** Hidden or visible mount element required by alphaTab's Web API wrapper. */
+  container: HTMLElement;
+  soundFontUrl?: string;
+  lookAheadMs?: number;
+  callbacks?: AlphaTabBridgeCallbacks;
+}
+
+function mapAlphaTabFinger(finger: model.Fingers): 0 | 1 | 2 | 3 | 4 {
+  switch (finger) {
+    case model.Fingers.IndexFinger:
+      return 1;
+    case model.Fingers.MiddleFinger:
+      return 2;
+    case model.Fingers.AnnularFinger:
+      return 3;
+    case model.Fingers.LittleFinger:
+      return 4;
+    default:
+      return 0;
+  }
+}
+
+function extractTempoChanges(score: model.Score): TempoChangePoint[] {
+  const changes: TempoChangePoint[] = [];
+
+  for (const masterBar of score.masterBars) {
+    const barStart = masterBar.start;
+    const barLength = masterBar.calculateDuration();
+    const automations = masterBar.tempoAutomations;
+
+    if (!automations || automations.length === 0) {
+      continue;
+    }
+
+    for (const automation of automations) {
+      if (automation.value > 0) {
+        const tick = barStart + Math.round(barLength * automation.ratioPosition);
+        changes.push({ tick, bpm: automation.value });
+      }
+    }
+  }
+
+  return changes;
+}
+
+function resolveInstrumentLabel(track: model.Track): string {
+  const program = track.playbackInfo?.program ?? 0;
+  if (track.isPercussion) return 'Percussion';
+  if (program >= 24 && program <= 31) return 'Guitar';
+  if (program >= 32 && program <= 39) return 'Bass';
+  if (program >= 0 && program <= 7) return 'Piano';
+  if (program >= 40 && program <= 55) return 'Strings';
+  if (program >= 80 && program <= 95) return 'Synth';
+  return `MIDI #${program}`;
+}
+
+function normalizeScore(score: model.Score): LoadedScoreData {
+  const tempoMap = buildTempoSegments(score.tempo, extractTempoChanges(score));
+
+  const measures: MeasureInfo[] = score.masterBars.map((bar, index) => {
+    const startTick = bar.start;
+    const endTick = bar.start + Math.max(1, bar.calculateDuration());
+    return {
+      index,
+      startTick,
+      endTick,
+      startMs: ticksToMs(startTick, tempoMap),
+      endMs: ticksToMs(endTick, tempoMap),
+      numerator: bar.timeSignatureNumerator > 0 ? bar.timeSignatureNumerator : 4,
+      denominator: bar.timeSignatureDenominator > 0 ? bar.timeSignatureDenominator : 4,
+    };
+  });
+
+  const measureStartMs = measures.map((m) => m.startMs);
+  const lastMeasure = measures[measures.length - 1];
+  const totalDurationMs = lastMeasure ? lastMeasure.endMs : 0;
+
+  const tracks: TrackInfo[] = [];
+  const notesByTrack: Record<number, NoteEvent[]> = {};
+  const annotatedChordsByTrack: Record<number, ChordEvent[]> = {};
+  const chordsByTrack: Record<number, ChordEvent[]> = {};
+
+  score.tracks.forEach((track, trackIndex) => {
+    const primaryStaff = track.staves.find((s) => s.isStringed) ?? track.staves[0];
+    const rawTuning = primaryStaff?.tuning ? [...primaryStaff.tuning] : [];
+    const stringCount = rawTuning.length > 0 ? rawTuning.length : 6;
+    const tuning = getNormalizedTuning(rawTuning, stringCount);
+    const rawVolume = track.playbackInfo?.volume ?? 15;
+
+    tracks.push({
+      index: trackIndex,
+      name: track.name || `Track ${trackIndex + 1}`,
+      instrument: resolveInstrumentLabel(track),
+      stringCount,
+      tuning,
+      volume: Math.max(0, Math.min(1, rawVolume / 16)),
+      isMuted: Boolean(track.playbackInfo?.isMute),
+      isSolo: Boolean(track.playbackInfo?.isSolo),
+    });
+
+    const rawEvents: NoteEvent[] = [];
+    const annotatedChords: ChordEvent[] = [];
+
+    track.staves.forEach((staff) => {
+      const staffStringCount = staff.tuning?.length > 0 ? staff.tuning.length : stringCount;
+
+      staff.bars.forEach((bar, measureIndex) => {
+        const barStartTick = score.masterBars[measureIndex]?.start ?? 0;
+
+        bar.voices.forEach((voice) => {
+          voice.beats.forEach((beat) => {
+            const startTick = barStartTick + beat.playbackStart;
+            const startMs = ticksToMs(startTick, tempoMap);
+
+            if (beat.chord && beat.chord.name) {
+              const frets: (number | 'x')[] = Array.isArray(beat.chord.strings)
+                ? [...beat.chord.strings].reverse().map((v) => (v < 0 ? 'x' : v))
+                : [];
+              annotatedChords.push({
+                name: beat.chord.name,
+                measureIndex,
+                startMs,
+                frets,
+              });
+            }
+
+            if (beat.isRest || beat.isEmpty) {
+              return;
+            }
+
+            const endNoteTick = startTick + Math.max(1, beat.playbackDuration);
+            const durationMs = Math.max(40, ticksToMs(endNoteTick, tempoMap) - startMs);
+
+            beat.notes.forEach((note, noteIdx) => {
+              if (note.isTieDestination) {
+                return;
+              }
+
+              const rawString = note.string > 0 ? note.string : 1;
+              const stringIndex = Math.max(
+                0,
+                Math.min(staffStringCount - 1, staffStringCount - rawString),
+              );
+
+              const fret = Math.max(0, note.fret);
+              const midiPitch = note.realValue;
+              const isSlide =
+                note.slideInType !== model.SlideInType.None ||
+                note.slideOutType !== model.SlideOutType.None;
+              const slideTargetFret =
+                typeof note.slideTarget?.fret === 'number' && note.slideTarget.fret >= 0
+                  ? note.slideTarget.fret
+                  : null;
+              const isHammerPullOrigin = Boolean(note.isHammerPullOrigin);
+              const destFret = note.hammerPullDestination?.fret;
+              const hammerPullTargetFret =
+                typeof destFret === 'number' && destFret >= 0 ? destFret : null;
+              const isHammerOn =
+                isHammerPullOrigin && hammerPullTargetFret !== null && hammerPullTargetFret > fret;
+              const isPullOff =
+                isHammerPullOrigin && hammerPullTargetFret !== null && hammerPullTargetFret < fret;
+              const bendQuarterTones =
+                note.hasBend && note.maxBendPoint ? Math.max(0, note.maxBendPoint.value) : 0;
+              const bendCurve =
+                note.hasBend && Array.isArray(note.bendPoints) && note.bendPoints.length > 0
+                  ? note.bendPoints.map((pt) => ({
+                      t: Math.max(0, Math.min(1, pt.offset / 60)),
+                      quarterTones: Math.max(0, pt.value),
+                    }))
+                  : [];
+
+              rawEvents.push({
+                id: `${trackIndex}-${measureIndex}-${beat.id}-${note.id}-${noteIdx}`,
+                trackIndex,
+                measureIndex,
+                stringIndex,
+                fret,
+                midiPitch,
+                noteName: midiToNoteName(midiPitch),
+                startMs,
+                durationMs,
+                finger: fret === 0 ? 0 : mapAlphaTabFinger(note.leftHandFinger),
+                isMuted: note.isDead,
+                isSlide,
+                slideTargetFret,
+                isBend: note.hasBend,
+                bendQuarterTones,
+                bendCurve,
+                isHammerOn,
+                isPullOff,
+                hammerPullTargetFret,
+                isHammerPullDest: Boolean(note.isHammerPullDestination),
+                isVibrato: note.vibrato !== model.VibratoType.None,
+                isPalmMute: Boolean(note.isPalmMute),
+                isHarmonic: Boolean(note.isHarmonic),
+                isLetRing: Boolean(note.isLetRing),
+                isGhost: Boolean(note.isGhost),
+              });
+            });
+          });
+        });
+      });
+    });
+
+    rawEvents.sort((a, b) => a.startMs - b.startMs || a.stringIndex - b.stringIndex);
+    const eventsWithFingers = applyFingerHeuristic(rawEvents);
+    notesByTrack[trackIndex] = eventsWithFingers;
+    annotatedChordsByTrack[trackIndex] = annotatedChords;
+  });
+
+  // Resolve real chords using full-band mathematical harmonic analysis in Z_12
+  for (const track of tracks) {
+    chordsByTrack[track.index] = resolveTrackChords(
+      annotatedChordsByTrack[track.index] ?? [],
+      notesByTrack[track.index] ?? [],
+      tracks,
+      notesByTrack,
+      measures,
+      track,
+    );
+  }
+
+  const metadata: ScoreMetadata = {
+    title: score.title || 'Untitled Score',
+    artist: score.artist || 'Unknown Artist',
+    album: score.album || '',
+    tempo: score.tempo > 0 ? score.tempo : 120,
+    measureCount: measures.length,
+    durationMs: totalDurationMs,
+  };
+
+  return {
+    metadata,
+    tracks,
+    notesByTrack,
+    chordsByTrack,
+    measures,
+    measureStartMs,
+  };
+}
+
+/**
+ * UI-agnostic bridge around alphaTab.
+ * Converts internal alphaTab score models into flat normalized `NoteEvent[]`,
+ * `ChordEvent[]`, and `TrackInfo[]` and streams position ticks directly via callback.
+ */
+export class AlphaTabBridge {
+  private readonly api: AlphaTabApi;
+  private readonly callbacks: AlphaTabBridgeCallbacks;
+  private readonly lookAheadMs: number;
+
+  private loadedData: LoadedScoreData | null = null;
+  private selectedTrackIndex = 0;
+  private lastEmittedMeasure = -1;
+  private lastEmittedChordKey = '';
+  private lastTick = 0;
+  private isPlaying = false;
+  private loopRangeTicks: { startTick: number; endTick: number } | null = null;
+  private isDisposed = false;
+
+  constructor(options: AlphaTabBridgeOptions) {
+    this.callbacks = options.callbacks ?? {};
+    this.lookAheadMs = options.lookAheadMs ?? DEFAULT_LOOKAHEAD_MS;
+
+    const settings = new Settings();
+    settings.core.useWorkers = true;
+    settings.player.enablePlayer = true;
+    settings.player.enableCursor = false;
+    settings.player.enableUserInteraction = false;
+    settings.player.scrollMode = ScrollMode.Off;
+    settings.player.soundFont = options.soundFontUrl ?? DEFAULT_SOUNDFONT_URL;
+
+    this.api = new AlphaTabApi(options.container, settings);
+    this.bindEvents();
+  }
+
+  private bindEvents(): void {
+    this.api.scoreLoaded.on((score) => {
+      if (this.isDisposed) return;
+
+      const normalized = normalizeScore(score);
+      this.loadedData = normalized;
+      this.selectedTrackIndex = 0;
+      this.lastEmittedMeasure = -1;
+      this.lastEmittedChordKey = '';
+      this.lastTick = 0;
+      this.loopRangeTicks = null;
+
+      this.api.isLooping = false;
+      this.api.playbackRange = null;
+      this.api.playbackSpeed = 1.0;
+
+      this.callbacks.onScoreLoaded?.(normalized);
+      this.emitPositionSnapshot(0, 0, normalized.metadata.durationMs, 0);
+    });
+
+    this.api.soundFontLoad.on((event) => {
+      if (this.isDisposed) return;
+      const percent =
+        event.total > 0 ? Math.min(100, Math.round((event.loaded / event.total) * 100)) : 0;
+      this.callbacks.onSoundFontProgress?.(percent, false);
+    });
+
+    this.api.soundFontLoaded.on(() => {
+      if (this.isDisposed) return;
+      this.callbacks.onSoundFontProgress?.(100, true);
+    });
+
+    this.api.playerReady.on(() => {
+      if (this.isDisposed) return;
+      this.callbacks.onPlayerReady?.();
+    });
+
+    this.api.playerStateChanged.on((event) => {
+      if (this.isDisposed) return;
+      this.isPlaying = event.state === synth.PlayerState.Playing;
+      this.callbacks.onPlaybackStateChange?.(this.isPlaying);
+    });
+
+    this.api.playerPositionChanged.on((event) => {
+      if (this.isDisposed) return;
+
+      // Detect loop wrap-around for Speed Trainer
+      if (
+        this.isPlaying &&
+        this.loopRangeTicks &&
+        !event.isSeek &&
+        this.lastTick > this.loopRangeTicks.startTick + 240 &&
+        event.currentTick < this.lastTick - 240
+      ) {
+        this.callbacks.onLoopCompleted?.();
+      }
+      this.lastTick = event.currentTick;
+
+      this.emitPositionSnapshot(event.currentTime, event.currentTick, event.endTime, event.endTick);
+    });
+
+    this.api.error.on((error) => {
+      if (this.isDisposed) return;
+      const normalizedError = error instanceof Error ? error : new Error(String(error));
+      this.callbacks.onError?.(normalizedError);
+    });
+  }
+
+  private emitPositionSnapshot(
+    currentMs: number,
+    currentTick: number,
+    endMs: number,
+    endTick: number,
+  ): void {
+    const data = this.loadedData;
+    if (!data) {
+      return;
+    }
+
+    const currentMeasure = findMeasureAtMs(currentMs, data.measureStartMs);
+    if (currentMeasure !== this.lastEmittedMeasure) {
+      this.lastEmittedMeasure = currentMeasure;
+      this.callbacks.onMeasureChange?.(currentMeasure);
+    }
+
+    const trackChords = data.chordsByTrack[this.selectedTrackIndex] ?? [];
+    const currentChord = findChordAtMs(trackChords, currentMs);
+    const chordKey = currentChord ? `${currentChord.measureIndex}:${currentChord.name}` : '';
+    if (chordKey !== this.lastEmittedChordKey) {
+      this.lastEmittedChordKey = chordKey;
+      this.callbacks.onChordChange?.(currentChord);
+    }
+
+    const { beatIndex, beatsPerMeasure } = computeBeatInMeasure(
+      currentMs,
+      data.measures[currentMeasure],
+    );
+
+    const trackNotes = data.notesByTrack[this.selectedTrackIndex] ?? [];
+    const { activeNotes, upcomingNotes } = queryNoteWindow(trackNotes, currentMs, this.lookAheadMs);
+
+    this.callbacks.onPositionTick?.({
+      currentMs,
+      currentTick,
+      endMs,
+      endTick,
+      currentMeasure,
+      currentBeatInMeasure: beatIndex,
+      beatsPerMeasure,
+      activeNotes,
+      upcomingNotes,
+    });
+  }
+
+  public loadBuffer(buffer: ArrayBuffer | Uint8Array): void {
+    const data = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+    this.api.load(data);
+  }
+
+  public async loadFile(file: File): Promise<void> {
+    const buffer = await file.arrayBuffer();
+    this.loadBuffer(buffer);
+  }
+
+  public selectTrack(trackIndex: number): void {
+    this.selectedTrackIndex = trackIndex;
+    this.lastEmittedMeasure = -1;
+    this.lastEmittedChordKey = '';
+
+    const scoreTrack = this.api.score?.tracks[trackIndex];
+    if (scoreTrack) {
+      this.api.renderTracks([scoreTrack]);
+    }
+  }
+
+  public play(): void {
+    this.api.play();
+  }
+
+  public pause(): void {
+    this.api.pause();
+  }
+
+  public playPause(): void {
+    this.api.playPause();
+  }
+
+  public stop(): void {
+    this.api.stop();
+  }
+
+  public seekToMs(timeMs: number): void {
+    this.api.timePosition = Math.max(0, timeMs);
+  }
+
+  public seekToMeasure(measureIndex: number): void {
+    const measure = this.loadedData?.measures[measureIndex];
+    if (measure) {
+      this.api.tickPosition = measure.startTick;
+    }
+  }
+
+  public setPlaybackSpeed(speed: number): void {
+    const clamped = Math.max(0.25, Math.min(1.5, speed));
+    this.api.playbackSpeed = clamped;
+  }
+
+  public setMetronome(enabled: boolean): void {
+    this.api.metronomeVolume = enabled ? 1 : 0;
+  }
+
+  public setMasterVolume(volume: number): void {
+    this.api.masterVolume = Math.max(0, Math.min(1, volume));
+  }
+
+  public setCountIn(enabled: boolean): void {
+    this.api.countInVolume = enabled ? 1 : 0;
+  }
+
+  public setTranspose(semitones: number): void {
+    const clamped = Math.max(-6, Math.min(6, Math.round(semitones)));
+    const tracks = this.api.score?.tracks;
+    if (tracks && tracks.length > 0) {
+      this.api.changeTrackTranspositionPitch(tracks, clamped);
+    }
+  }
+
+  public setLoopMeasures(startMeasure: number | null, endMeasure: number | null): void {
+    const data = this.loadedData;
+    if (!data || startMeasure === null || endMeasure === null) {
+      this.loopRangeTicks = null;
+      this.api.isLooping = false;
+      this.api.playbackRange = null;
+      return;
+    }
+
+    const from = Math.max(0, Math.min(startMeasure, endMeasure));
+    const to = Math.min(data.measures.length - 1, Math.max(startMeasure, endMeasure));
+    const startInfo = data.measures[from];
+    const endInfo = data.measures[to];
+    if (!startInfo || !endInfo) return;
+
+    const range = new synth.PlaybackRange();
+    range.startTick = startInfo.startTick;
+    range.endTick = endInfo.endTick;
+
+    this.loopRangeTicks = { startTick: range.startTick, endTick: range.endTick };
+    this.api.playbackRange = range;
+    this.api.isLooping = true;
+  }
+
+  public setTrackMute(trackIndex: number, isMuted: boolean): void {
+    const track = this.api.score?.tracks[trackIndex];
+    if (track) {
+      this.api.changeTrackMute([track], isMuted);
+    }
+  }
+
+  public setTrackSolo(trackIndex: number, isSolo: boolean): void {
+    const track = this.api.score?.tracks[trackIndex];
+    if (track) {
+      this.api.changeTrackSolo([track], isSolo);
+    }
+  }
+
+  public setTrackVolume(trackIndex: number, volume: number): void {
+    const track = this.api.score?.tracks[trackIndex];
+    if (track) {
+      this.api.changeTrackVolume([track], Math.max(0, Math.min(1, volume)));
+    }
+  }
+
+  public loadSoundFontUrl(url: string, append = false): void {
+    if (this.isDisposed) return;
+    if (!append) {
+      this.callbacks.onSoundFontProgress?.(0, false);
+    }
+    this.api.loadSoundFont(url, append);
+  }
+
+  public async loadSoundFontFile(file: File, append = false): Promise<void> {
+    if (this.isDisposed) return;
+    if (!append) {
+      this.callbacks.onSoundFontProgress?.(0, false);
+    }
+    const buffer = await file.arrayBuffer();
+    const data = new Uint8Array(buffer);
+    this.api.loadSoundFont(data, append);
+  }
+
+  public resetSoundFonts(): void {
+    if (this.isDisposed) return;
+    this.api.resetSoundFonts();
+  }
+
+  public getLoadedScore(): LoadedScoreData | null {
+    return this.loadedData;
+  }
+
+  public dispose(): void {
+    if (this.isDisposed) return;
+    this.isDisposed = true;
+    this.api.destroy();
+  }
+}
