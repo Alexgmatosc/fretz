@@ -96,16 +96,22 @@ export function DynamicStrings({ stringCount, preset }: DynamicStringsProps) {
   const activeByStringRef = useRef<Array<(typeof playbackRef.activeNotes)[number] | null>>(
     Array.from({ length: 8 }, () => null),
   );
+  const upcomingOpenByStringRef = useRef<Array<(typeof playbackRef.upcomingNotes)[number] | null>>(
+    Array.from({ length: 8 }, () => null),
+  );
 
   useFrame((state) => {
-    const { activeNotes } = playbackRef;
+    const { activeNotes, upcomingNotes, lookAheadMs } = playbackRef;
     const currentMs = getInterpolatedCurrentMs();
     const elapsed = state.clock.elapsedTime;
+    const openLookAheadMs = Math.min(450, Math.max(250, lookAheadMs || 400));
 
-    // Map active note per string without allocating a new Map every frame
+    // Map active notes and soonest upcoming open string notes without per-frame allocations
     const activeByString = activeByStringRef.current;
+    const upcomingOpenByString = upcomingOpenByStringRef.current;
     for (let s = 0; s < count; s++) {
       activeByString[s] = null;
+      upcomingOpenByString[s] = null;
     }
     for (let i = 0; i < activeNotes.length; i++) {
       const n = activeNotes[i]!;
@@ -113,6 +119,17 @@ export function DynamicStrings({ stringCount, preset }: DynamicStringsProps) {
       const existing = activeByString[n.stringIndex];
       if (!existing || n.fret >= existing.fret) {
         activeByString[n.stringIndex] = n;
+      }
+    }
+    for (let i = 0; i < upcomingNotes.length; i++) {
+      const n = upcomingNotes[i]!;
+      if (n.fret !== 0 || n.isMuted) continue;
+      if (n.stringIndex < 0 || n.stringIndex >= count) continue;
+      const deltaMs = n.startMs - currentMs;
+      if (deltaMs <= 0 || deltaMs > openLookAheadMs) continue;
+      const existing = upcomingOpenByString[n.stringIndex];
+      if (!existing || n.startMs < existing.startMs) {
+        upcomingOpenByString[n.stringIndex] = n;
       }
     }
 
@@ -146,11 +163,38 @@ export function DynamicStrings({ stringCount, preset }: DynamicStringsProps) {
           scratchPos.current,
           scratchQuat.current,
         );
-        lowerMat.color.set(spec.baseColor);
-        lowerMat.emissive.set('#000000');
-        lowerMat.emissiveIntensity = 0;
         if (upperGlowMesh) upperGlowMesh.visible = false;
-        if (glowMesh) glowMesh.visible = false;
+
+        // Open-string look-ahead: subtle growing red pre-glow before the string is struck
+        const upcomingOpen = upcomingOpenByString[s];
+        if (upcomingOpen) {
+          const timeUntilMs = Math.max(0, upcomingOpen.startMs - currentMs);
+          const progress = Math.max(0, Math.min(1, 1 - timeUntilMs / openLookAheadMs));
+          const eased = progress * progress;
+          const preGlowColor = upcomingOpen.isHarmonic ? '#67e8f9' : OPEN_STRING_RED;
+
+          lowerMat.color.set(spec.baseColor);
+          lowerMat.emissive.set(preGlowColor);
+          lowerMat.emissiveIntensity = 0.18 + eased * 1.05;
+
+          if (glowMesh && glowMat) {
+            alignCylinderBetween(
+              glowMesh,
+              scratchA.current,
+              scratchB.current,
+              scratchDir.current,
+              scratchPos.current,
+              scratchQuat.current,
+            );
+            glowMat.color.set(preGlowColor);
+            glowMat.opacity = 0.06 + eased * 0.28;
+          }
+        } else {
+          lowerMat.color.set(spec.baseColor);
+          lowerMat.emissive.set('#000000');
+          lowerMat.emissiveIntensity = 0;
+          if (glowMesh) glowMesh.visible = false;
+        }
         continue;
       }
 
