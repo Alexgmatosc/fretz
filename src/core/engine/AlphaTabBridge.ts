@@ -103,7 +103,10 @@ function resolveInstrumentLabel(track: model.Track): string {
   return `MIDI #${program}`;
 }
 
-function normalizeScore(score: model.Score): LoadedScoreData {
+function normalizeScore(score: model.Score): {
+  data: LoadedScoreData;
+  scoreNoteById: Map<string, model.Note>;
+} {
   const tempoMap = buildTempoSegments(score.tempo, extractTempoChanges(score));
 
   const measures: MeasureInfo[] = score.masterBars.map((bar, index) => {
@@ -128,6 +131,7 @@ function normalizeScore(score: model.Score): LoadedScoreData {
   const notesByTrack: Record<number, NoteEvent[]> = {};
   const annotatedChordsByTrack: Record<number, ChordEvent[]> = {};
   const chordsByTrack: Record<number, ChordEvent[]> = {};
+  const scoreNoteById = new Map<string, model.Note>();
 
   score.tracks.forEach((track, trackIndex) => {
     const primaryStaff = track.staves.find((s) => s.isStringed) ?? track.staves[0];
@@ -218,8 +222,11 @@ function normalizeScore(score: model.Score): LoadedScoreData {
                     }))
                   : [];
 
+              const noteEventId = `${trackIndex}-${measureIndex}-${beat.id}-${note.id}-${noteIdx}`;
+              scoreNoteById.set(noteEventId, note);
+
               rawEvents.push({
-                id: `${trackIndex}-${measureIndex}-${beat.id}-${note.id}-${noteIdx}`,
+                id: noteEventId,
                 trackIndex,
                 measureIndex,
                 stringIndex,
@@ -279,12 +286,15 @@ function normalizeScore(score: model.Score): LoadedScoreData {
   };
 
   return {
-    metadata,
-    tracks,
-    notesByTrack,
-    chordsByTrack,
-    measures,
-    measureStartMs,
+    data: {
+      metadata,
+      tracks,
+      notesByTrack,
+      chordsByTrack,
+      measures,
+      measureStartMs,
+    },
+    scoreNoteById,
   };
 }
 
@@ -300,6 +310,10 @@ export class AlphaTabBridge {
 
   private loadedData: LoadedScoreData | null = null;
   private notesOverrideByTrack: Record<number, NoteEvent[] | null> = {};
+  private scoreNoteById = new Map<string, model.Note>();
+  private mutatedScoreNotes = new Map<model.Note, { fret: number; octave: number }>();
+  private pendingMidiReloadUnsub: (() => void) | null = null;
+  private currentTransposeSemitones = 0;
   private selectedTrackIndex = 0;
   private lastPositionMs = 0;
   private lastPositionEndMs = 0;
@@ -331,9 +345,12 @@ export class AlphaTabBridge {
     this.api.scoreLoaded.on((score) => {
       if (this.isDisposed) return;
 
-      const normalized = normalizeScore(score);
+      const { data: normalized, scoreNoteById } = normalizeScore(score);
       this.loadedData = normalized;
+      this.scoreNoteById = scoreNoteById;
+      this.mutatedScoreNotes.clear();
       this.notesOverrideByTrack = {};
+      this.currentTransposeSemitones = 0;
       this.selectedTrackIndex = 0;
       this.lastEmittedMeasure = -1;
       this.lastEmittedChordKey = '';
@@ -516,14 +533,104 @@ export class AlphaTabBridge {
 
   public setTranspose(semitones: number): void {
     const clamped = Math.max(-12, Math.min(12, Math.round(semitones)));
+    this.currentTransposeSemitones = clamped;
     const tracks = this.api.score?.tracks;
     if (tracks && tracks.length > 0) {
       this.api.changeTrackTranspositionPitch(tracks, clamped);
     }
   }
 
+  private applyPitchDeltaToAlphaNote(note: model.Note, pitchDelta: number): void {
+    let cursor: model.Note | null = note;
+    const visited = new Set<model.Note>();
+    while (cursor && !visited.has(cursor)) {
+      visited.add(cursor);
+      if (!this.mutatedScoreNotes.has(cursor)) {
+        this.mutatedScoreNotes.set(cursor, { fret: cursor.fret, octave: cursor.octave });
+      }
+      if (cursor.isStringed) {
+        cursor.fret += pitchDelta;
+      } else if (cursor.isPiano) {
+        cursor.octave += Math.round(pitchDelta / 12);
+      }
+      cursor = cursor.tieDestination;
+    }
+  }
+
+  private reloadMidiPreservingState(): void {
+    if (this.isDisposed || !this.api.score) return;
+
+    if (this.pendingMidiReloadUnsub) {
+      this.pendingMidiReloadUnsub();
+      this.pendingMidiReloadUnsub = null;
+    }
+
+    const savedTick = this.lastTick;
+    const wasPlaying = this.isPlaying;
+
+    const unsubscribe = this.api.midiLoaded.on(() => {
+      unsubscribe();
+      if (this.pendingMidiReloadUnsub === unsubscribe) {
+        this.pendingMidiReloadUnsub = null;
+      }
+      if (this.isDisposed) return;
+
+      if (this.currentTransposeSemitones !== 0 && this.api.score?.tracks?.length) {
+        this.api.changeTrackTranspositionPitch(
+          this.api.score.tracks,
+          this.currentTransposeSemitones,
+        );
+      }
+      if (savedTick > 0) {
+        this.api.tickPosition = savedTick;
+      }
+      if (wasPlaying) {
+        this.api.play();
+      }
+    });
+
+    this.pendingMidiReloadUnsub = unsubscribe;
+    this.api.loadMidiForScore();
+  }
+
   public setTrackNotesOverride(trackIndex: number, notes: NoteEvent[] | null): void {
     this.notesOverrideByTrack[trackIndex] = notes;
+
+    // 1. Restore any previously octave-shifted alphaTab notes back to their original score pitch
+    let needsMidiReload = this.mutatedScoreNotes.size > 0;
+    for (const [alphaNote, orig] of this.mutatedScoreNotes.entries()) {
+      alphaNote.fret = orig.fret;
+      alphaNote.octave = orig.octave;
+    }
+    this.mutatedScoreNotes.clear();
+
+    // 2. Apply any per-note pitch shifts (e.g. +12 st octave fallback) directly to alphaTab's score
+    //    so synthesized audio matches the exact octave shown on the 3D fretboard & 2D tab.
+    if (notes && this.loadedData) {
+      const originalNotes = this.loadedData.notesByTrack[trackIndex] ?? [];
+      const originalPitchById = new Map<string, number>();
+      for (const orig of originalNotes) {
+        originalPitchById.set(orig.id, orig.midiPitch);
+      }
+
+      for (const remapped of notes) {
+        const origPitch = originalPitchById.get(remapped.id);
+        if (origPitch === undefined) continue;
+        const pitchDelta = remapped.midiPitch - origPitch;
+        if (pitchDelta === 0) continue;
+
+        const alphaNote = this.scoreNoteById.get(remapped.id);
+        if (alphaNote) {
+          this.applyPitchDeltaToAlphaNote(alphaNote, pitchDelta);
+          needsMidiReload = true;
+        }
+      }
+    }
+
+    if (needsMidiReload) {
+      this.reloadMidiPreservingState();
+    }
+
     if (trackIndex === this.selectedTrackIndex && this.loadedData) {
       this.emitPositionSnapshot(
         this.lastPositionMs,
@@ -609,6 +716,10 @@ export class AlphaTabBridge {
   public dispose(): void {
     if (this.isDisposed) return;
     this.isDisposed = true;
+    if (this.pendingMidiReloadUnsub) {
+      this.pendingMidiReloadUnsub();
+      this.pendingMidiReloadUnsub = null;
+    }
     this.api.destroy();
   }
 }
