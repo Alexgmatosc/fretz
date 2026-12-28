@@ -16,6 +16,7 @@ import {
 import { ACCEPTED_AUDIO_EXTENSIONS, type AudioSyncState } from '../../core/engine/AudioSyncEngine';
 import type { SavedLoopPreset, SavedSongSummary } from '../../store/persistence';
 import { useAppStore } from '../../store/useAppStore';
+import { GoogleDriveSection } from './GoogleDriveSection';
 
 interface LibraryDrawerProps {
   open: boolean;
@@ -25,6 +26,7 @@ interface LibraryDrawerProps {
   savedLoops: SavedLoopPreset[];
   audioSync: AudioSyncState;
   onLoadDemo: () => void;
+  onLoadBuffer: (fileName: string, buffer: ArrayBuffer) => void;
   onLoadSavedSong: (song: SavedSongSummary) => void;
   onDeleteSavedSong: (songId: string) => void;
   onSaveCurrentLoop: (label: string) => void;
@@ -45,6 +47,7 @@ export function LibraryDrawer({
   savedLoops,
   audioSync,
   onLoadDemo,
+  onLoadBuffer,
   onLoadSavedSong,
   onDeleteSavedSong,
   onSaveCurrentLoop,
@@ -105,6 +108,8 @@ export function LibraryDrawer({
         </div>
 
         <div className="flex-1 divide-y divide-white/8 overflow-y-auto">
+          <GoogleDriveSection onOpenBuffer={onLoadBuffer} />
+
           {/* Built-in Demo + Recent Songs */}
           <section className="space-y-2.5 px-5 py-4">
             <div className="flex items-center justify-between">

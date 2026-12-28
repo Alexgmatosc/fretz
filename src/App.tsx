@@ -346,6 +346,7 @@ export default function App() {
         savedLoops={studio.savedLoops}
         audioSync={studio.audioSyncState}
         onLoadDemo={() => void studio.handleLoadDemo()}
+        onLoadBuffer={studio.handleLoadBuffer}
         onLoadSavedSong={(song) => void studio.handleLoadSavedSong(song)}
         onDeleteSavedSong={(id) => void studio.handleDeleteSavedSong(id)}
         onSaveCurrentLoop={(label) => void studio.handleSaveCurrentLoop(label)}

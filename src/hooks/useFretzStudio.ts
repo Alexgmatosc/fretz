@@ -529,6 +529,23 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     [handleLoadCustomSoundFont, handleLoadExternalAudio],
   );
 
+  const handleLoadBuffer = useCallback((nextFileName: string, buffer: ArrayBuffer) => {
+    const bridge = bridgeRef.current;
+    if (!bridge) return;
+    if (buffer.byteLength < 16) {
+      useAppStore
+        .getState()
+        .setError('The selected Guitar Pro file appears to be empty or corrupted.');
+      return;
+    }
+    useAppStore.getState().setError(null);
+    useAppStore.getState().setFileName(nextFileName);
+    useAppStore.getState().setStatus('loading');
+    pendingFileBufferRef.current = { fileName: nextFileName, buffer };
+    bridge.loadBuffer(buffer);
+    setLibraryOpen(false);
+  }, []);
+
   const handleLoadSavedSong = useCallback(async (song: SavedSongSummary) => {
     const bridge = bridgeRef.current;
     if (!bridge) return;
@@ -909,6 +926,7 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     handleAudioOffsetChange,
     handleAudioVolumeChange,
     handleLoadFile,
+    handleLoadBuffer,
     handleLoadSavedSong,
     handleDeleteSavedSong,
     handleSaveCurrentLoop,
