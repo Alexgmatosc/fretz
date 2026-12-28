@@ -87,17 +87,32 @@ export function formatDriveFileSize(bytes: number): string {
 }
 
 /**
- * Lists all Guitar Pro files inside a shared Google Drive folder (read-only API v3).
+ * Lists all Guitar Pro files inside a shared Google Drive folder.
+ * Uses the zero-config Vercel proxy (`/api/drive-songs`) when no API Key is set,
+ * or the official Google Drive REST API v3 when an API Key is provided.
  */
 export async function listDriveGuitarProFiles(config: GoogleDriveConfig): Promise<DriveSongFile[]> {
   const folderId = extractDriveFolderId(config.folderId);
   const apiKey = config.apiKey.trim();
 
   if (!folderId) {
-    throw new Error('Enter a Google Drive folder ID or link.');
+    throw new Error('Enter a Google Drive folder ID or share link.');
   }
+
   if (!apiKey) {
-    throw new Error('Enter a Google Drive API Key (read-only) to list files.');
+    const proxyRes = await fetch(`/api/drive-songs?folderId=${encodeURIComponent(folderId)}`);
+    if (!proxyRes.ok) {
+      let detail = '';
+      try {
+        const errJson = (await proxyRes.json()) as { error?: string };
+        detail = errJson.error ? ` (${errJson.error})` : '';
+      } catch {
+        // Ignore parse failures
+      }
+      throw new Error(`Google Drive sync failed: HTTP ${proxyRes.status}${detail}`);
+    }
+    const payload = (await proxyRes.json()) as { files?: DriveSongFile[] };
+    return (payload.files ?? []).filter((f) => isSupportedGuitarProFile(f.name));
   }
 
   const query = encodeURIComponent(`'${folderId}' in parents and trashed = false`);
@@ -134,15 +149,19 @@ export async function listDriveGuitarProFiles(config: GoogleDriveConfig): Promis
 }
 
 /**
- * Downloads a single Guitar Pro file binary directly from Google Drive API v3.
+ * Downloads a single Guitar Pro file binary from Google Drive.
+ * Uses `/api/drive-file` proxy when no API Key is set, or Drive REST API v3 otherwise.
  */
-export async function downloadDriveFile(fileId: string, apiKey: string): Promise<ArrayBuffer> {
-  const key = apiKey.trim();
-  if (!fileId || !key) {
-    throw new Error('Missing Google Drive file ID or API key.');
+export async function downloadDriveFile(fileId: string, apiKey = ''): Promise<ArrayBuffer> {
+  if (!fileId) {
+    throw new Error('Missing Google Drive file ID.');
   }
 
-  const url = `${DRIVE_API_BASE}/${encodeURIComponent(fileId)}?alt=media&key=${encodeURIComponent(key)}`;
+  const key = apiKey.trim();
+  const url = key
+    ? `${DRIVE_API_BASE}/${encodeURIComponent(fileId)}?alt=media&key=${encodeURIComponent(key)}`
+    : `/api/drive-file?id=${encodeURIComponent(fileId)}`;
+
   const response = await fetch(url);
   if (!response.ok) {
     throw new Error(`Unable to download file from Google Drive (HTTP ${response.status}).`);

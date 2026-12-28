@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Cloud, FileMusic, Loader2, RefreshCw, Settings2 } from 'lucide-react';
 import {
   downloadDriveFile,
@@ -17,18 +17,18 @@ export function GoogleDriveSection({ onOpenBuffer }: GoogleDriveSectionProps) {
   const initial = getDefaultDriveConfig();
   const [folderId, setFolderId] = useState(initial.folderId);
   const [apiKey, setApiKey] = useState(initial.apiKey);
-  const [showConfig, setShowConfig] = useState(!initial.folderId || !initial.apiKey);
+  const [showConfig, setShowConfig] = useState(!initial.folderId);
   const [files, setFiles] = useState<DriveSongFile[]>([]);
   const [loading, setLoading] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
 
-  const handleSync = useCallback(async () => {
+  const runSync = useCallback(async (targetFolderId: string, targetApiKey: string) => {
     setError(null);
     setLoading(true);
     try {
-      const saved = saveDriveConfig({ folderId, apiKey });
+      const saved = saveDriveConfig({ folderId: targetFolderId, apiKey: targetApiKey });
       setFolderId(saved.folderId);
       setApiKey(saved.apiKey);
       const list = await listDriveGuitarProFiles(saved);
@@ -40,7 +40,30 @@ export function GoogleDriveSection({ onOpenBuffer }: GoogleDriveSectionProps) {
     } finally {
       setLoading(false);
     }
-  }, [apiKey, folderId]);
+  }, []);
+
+  // Automatically load the shared Drive folder whenever Library opens with a configured folder ID
+  useEffect(() => {
+    if (!initial.folderId) return;
+    let active = true;
+
+    void listDriveGuitarProFiles({ folderId: initial.folderId, apiKey: initial.apiKey })
+      .then((list) => {
+        if (!active) return;
+        setFiles(list);
+        setHasLoadedOnce(true);
+        setShowConfig(false);
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        setError(err instanceof Error ? err.message : 'Unable to sync Google Drive folder.');
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [initial.apiKey, initial.folderId]);
 
   const handleOpenFile = useCallback(
     async (file: DriveSongFile) => {
@@ -71,8 +94,8 @@ export function GoogleDriveSection({ onOpenBuffer }: GoogleDriveSectionProps) {
         <div className="flex items-center gap-1">
           <button
             type="button"
-            disabled={loading}
-            onClick={() => void handleSync()}
+            disabled={loading || !folderId.trim()}
+            onClick={() => void runSync(folderId, apiKey)}
             title="Sync Drive folder"
             className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#1d2026] px-2 py-1 text-[10px] font-medium text-neutral-200 transition hover:bg-[#262a33] disabled:opacity-40"
           >
@@ -96,11 +119,13 @@ export function GoogleDriveSection({ onOpenBuffer }: GoogleDriveSectionProps) {
           className="space-y-2 rounded-lg border border-white/8 bg-[#111215] p-3"
           onSubmit={(e) => {
             e.preventDefault();
-            void handleSync();
+            void runSync(folderId, apiKey);
           }}
         >
           <label className="block space-y-1">
-            <span className="text-[10px] font-medium text-neutral-400">Folder ID or Share URL</span>
+            <span className="text-[10px] font-medium text-neutral-400">
+              Shared Folder ID or URL
+            </span>
             <input
               type="text"
               value={folderId}
@@ -111,19 +136,19 @@ export function GoogleDriveSection({ onOpenBuffer }: GoogleDriveSectionProps) {
           </label>
           <label className="block space-y-1">
             <span className="text-[10px] font-medium text-neutral-400">
-              Google Drive API Key (read-only)
+              API Key (optional for link-shared folders)
             </span>
             <input
               type="password"
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
-              placeholder="AIza..."
+              placeholder="Optional — leave blank to use link"
               className="w-full rounded-md border border-white/10 bg-[#16181c] px-2.5 py-1.5 font-mono text-[11px] text-white placeholder:text-neutral-600 focus:border-[#3b82f6] focus:outline-none"
             />
           </label>
           <button
             type="submit"
-            disabled={loading || !folderId.trim() || !apiKey.trim()}
+            disabled={loading || !folderId.trim()}
             className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-md bg-[#3b82f6] text-xs font-semibold text-white transition hover:bg-[#4f8ff7] disabled:opacity-40"
           >
             {loading ? (
@@ -139,6 +164,13 @@ export function GoogleDriveSection({ onOpenBuffer }: GoogleDriveSectionProps) {
       {error && (
         <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-200">
           {error}
+        </div>
+      )}
+
+      {loading && files.length === 0 && (
+        <div className="flex items-center gap-2 py-2 text-xs text-neutral-400">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          <span>Loading songs from Google Drive...</span>
         </div>
       )}
 
