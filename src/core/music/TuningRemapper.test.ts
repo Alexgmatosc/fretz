@@ -177,4 +177,45 @@ describe('TuningRemapper', () => {
     expect(on5.notes[0]!.stringIndex).toBe(4);
     expect(on5.notes[0]!.fret).toBe(0);
   });
+
+  it('keeps Drop D power chord (D2-A2-D3) ergonomically playable when remapped to E Standard', () => {
+    const powerChord = [
+      makeNote({ id: 'pc1', stringIndex: 5, fret: 0, midiPitch: 38, startMs: 0 }), // D2 (below E2)
+      makeNote({ id: 'pc2', stringIndex: 4, fret: 0, midiPitch: 45, startMs: 0 }), // A2
+      makeNote({ id: 'pc3', stringIndex: 3, fret: 0, midiPitch: 50, startMs: 0 }), // D3
+    ];
+
+    const res = remapNotesToTuning(powerChord, eStd, 0);
+    const uniqueStrings = new Set(res.notes.map((n) => n.stringIndex));
+    expect(uniqueStrings.size).toBe(3);
+
+    const fretted = res.notes.map((n) => n.fret).filter((f) => f > 0);
+    const span = fretted.length > 0 ? Math.max(...fretted) - Math.min(...fretted) : 0;
+    expect(span).toBeLessThanOrEqual(4);
+    // Every note must match its pitch class (D=2, A=9) on E Standard
+    for (const n of res.notes) {
+      expect(eStd[n.stringIndex]! + n.fret).toBe(n.midiPitch);
+    }
+    expect(res.notes.map((n) => n.midiPitch % 12).sort((a, b) => a - b)).toEqual([2, 2, 9]);
+  });
+
+  it('shifts chord octaves to avoid physically impossible hand stretches (> 4 frets)', () => {
+    // Artificial wide-interval cluster in E Standard: E2 (40) + B4 (71) -> impossible on lower frets
+    const wideChord = [
+      makeNote({ id: 'w1', stringIndex: 5, fret: 0, midiPitch: 40, startMs: 0 }),
+      makeNote({ id: 'w2', stringIndex: 0, fret: 7, midiPitch: 71, startMs: 0 }),
+    ];
+
+    // Transposed down 1 semitone (Eb2=39, Bb4=70) so open strings are gone and naive placement stretches 6+ frets
+    const res = remapNotesToTuning(wideChord, eStd, -1);
+    const uniqueStrings = new Set(res.notes.map((n) => n.stringIndex));
+    expect(uniqueStrings.size).toBe(2);
+
+    const fretted = res.notes.map((n) => n.fret).filter((f) => f > 0);
+    const span = fretted.length > 0 ? Math.max(...fretted) - Math.min(...fretted) : 0;
+    expect(span).toBeLessThanOrEqual(4);
+    for (const n of res.notes) {
+      expect(eStd[n.stringIndex]! + n.fret).toBe(n.midiPitch);
+    }
+  });
 });
