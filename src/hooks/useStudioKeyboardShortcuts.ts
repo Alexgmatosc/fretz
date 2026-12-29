@@ -1,27 +1,34 @@
-import { useEffect, type Dispatch, type RefObject, type SetStateAction } from 'react';
-import type { IAudioSynthEngine, IExternalAudioSync, IScoreEngine } from '../core/engine/contracts';
+import { useEffect, type Dispatch, type SetStateAction } from 'react';
+import { usePlayerContext } from '../modules/player/playerContext';
 import { playbackRef } from '../store/playbackRef';
 import { useAppStore } from '../store/useAppStore';
 
 interface UseStudioKeyboardShortcutsOptions {
-  bridgeRef: RefObject<IScoreEngine | null>;
-  audioSyncRef: RefObject<IExternalAudioSync | null>;
-  fallbackSynthRef: RefObject<IAudioSynthEngine | null>;
   setShortcutsOpen: Dispatch<SetStateAction<boolean>>;
   setPracticeMode: Dispatch<SetStateAction<boolean>>;
+  onToggleUiHidden: () => void;
+  onToggleLoop: () => void;
+  onSetLoopRange: (startMeasure: number | null, endMeasure: number | null) => void;
+  onSpeedChange: (speed: number) => void;
+  onMetronomeToggle: (enabled: boolean) => void;
 }
 
 /**
- * Centralized desktop keyboard shortcut listener decoupled from `useFretzStudio`.
+ * Centralized desktop keyboard shortcut listener consuming PlayerContext directly
+ * and delegating Trainer actions through explicit callbacks.
  * Ignores text inputs, buttons, and modifier chords so shortcuts never collide with forms.
  */
 export function useStudioKeyboardShortcuts({
-  bridgeRef,
-  audioSyncRef,
-  fallbackSynthRef,
   setShortcutsOpen,
   setPracticeMode,
+  onToggleUiHidden,
+  onToggleLoop,
+  onSetLoopRange,
+  onSpeedChange,
+  onMetronomeToggle,
 }: UseStudioKeyboardShortcutsOptions): void {
+  const { bridgeRef, audioSyncRef, fallbackSynthRef } = usePlayerContext();
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -53,6 +60,12 @@ export function useStudioKeyboardShortcuts({
       }
 
       const keyLower = event.key.toLowerCase();
+      if (keyLower === 'h') {
+        event.preventDefault();
+        onToggleUiHidden();
+        return;
+      }
+
       if (keyLower === 'f') {
         event.preventDefault();
         setPracticeMode((prev) => !prev);
@@ -84,54 +97,28 @@ export function useStudioKeyboardShortcuts({
           state.loopEndMeasure !== null && state.loopEndMeasure >= state.currentMeasure
             ? state.loopEndMeasure
             : Math.min(state.measures.length - 1, state.currentMeasure + 3);
-        bridgeRef.current?.setLoopMeasures(state.currentMeasure, end);
-        state.setLoopRange(state.currentMeasure, end);
+        onSetLoopRange(state.currentMeasure, end);
       } else if (event.key === ']') {
         event.preventDefault();
         const start =
           state.loopStartMeasure !== null && state.loopStartMeasure <= state.currentMeasure
             ? state.loopStartMeasure
             : Math.max(0, state.currentMeasure - 3);
-        bridgeRef.current?.setLoopMeasures(start, state.currentMeasure);
-        state.setLoopRange(start, state.currentMeasure);
+        onSetLoopRange(start, state.currentMeasure);
       } else if (keyLower === 'l') {
         event.preventDefault();
-        const hasLoop = state.loopStartMeasure !== null && state.loopEndMeasure !== null;
-        if (hasLoop) {
-          bridgeRef.current?.setLoopMeasures(null, null);
-          state.setLoopRange(null, null);
-        } else {
-          const maxMeasure = Math.max(0, state.measures.length - 1);
-          const start = state.lastLoopRange
-            ? Math.min(maxMeasure, state.lastLoopRange.start)
-            : state.currentMeasure;
-          const end = state.lastLoopRange
-            ? Math.min(maxMeasure, Math.max(start, state.lastLoopRange.end))
-            : Math.min(maxMeasure, state.currentMeasure + 3);
-          bridgeRef.current?.setLoopMeasures(start, end);
-          state.setLoopRange(start, end);
-        }
+        onToggleLoop();
       } else if (event.key === '-' || event.key === '_') {
         event.preventDefault();
         const nextSpeed = Math.max(0.25, Math.round((state.playbackSpeed - 0.05) * 100) / 100);
-        playbackRef.playbackSpeed = nextSpeed;
-        playbackRef.lastSyncPerfMs = performance.now();
-        bridgeRef.current?.setPlaybackSpeed(nextSpeed);
-        audioSyncRef.current?.setPlaybackRate(nextSpeed);
-        state.setPlaybackSpeed(nextSpeed);
+        onSpeedChange(nextSpeed);
       } else if (event.key === '+' || event.key === '=') {
         event.preventDefault();
         const nextSpeed = Math.min(1.5, Math.round((state.playbackSpeed + 0.05) * 100) / 100);
-        playbackRef.playbackSpeed = nextSpeed;
-        playbackRef.lastSyncPerfMs = performance.now();
-        bridgeRef.current?.setPlaybackSpeed(nextSpeed);
-        audioSyncRef.current?.setPlaybackRate(nextSpeed);
-        state.setPlaybackSpeed(nextSpeed);
+        onSpeedChange(nextSpeed);
       } else if (keyLower === 'm') {
         event.preventDefault();
-        const next = !state.metronomeEnabled;
-        bridgeRef.current?.setMetronome(next);
-        state.setMetronomeEnabled(next);
+        onMetronomeToggle(!state.metronomeEnabled);
       } else if (keyLower === 'c') {
         event.preventDefault();
         state.setShowChords(!state.showChords);
@@ -140,5 +127,16 @@ export function useStudioKeyboardShortcuts({
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [audioSyncRef, bridgeRef, fallbackSynthRef, setPracticeMode, setShortcutsOpen]);
+  }, [
+    audioSyncRef,
+    bridgeRef,
+    fallbackSynthRef,
+    onMetronomeToggle,
+    onSetLoopRange,
+    onSpeedChange,
+    onToggleLoop,
+    onToggleUiHidden,
+    setPracticeMode,
+    setShortcutsOpen,
+  ]);
 }

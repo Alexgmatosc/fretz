@@ -1,4 +1,4 @@
-import { Suspense, lazy, useRef } from 'react';
+import { Suspense, lazy, useRef, useState } from 'react';
 import {
   Eye,
   EyeOff,
@@ -26,9 +26,15 @@ import { TuningDrawer } from './components/controls/TuningDrawer';
 import { FretboardScene } from './components/fretboard3d/FretboardScene';
 import { MobileStudioShell } from './components/mobile/MobileStudioShell';
 import { ScrollingTabCanvas } from './components/tab2d/ScrollingTabCanvas';
-import { findTuningPresetById } from './core/music/TuningRemapper';
 import { ACCEPTED_SOUNDFONT_EXTENSIONS } from './core/engine/soundFonts';
-import { ACCEPTED_GP_EXTENSIONS, useFretzStudio } from './hooks/useFretzStudio';
+import { findTuningPresetById } from './core/music/TuningRemapper';
+import { useStudioKeyboardShortcuts } from './hooks/useStudioKeyboardShortcuts';
+import { PlayerProvider } from './modules/player/PlayerProvider';
+import { useMixerAndAudio } from './modules/player/hooks/useMixerAndAudio';
+import { ACCEPTED_GP_EXTENSIONS, useScoreEngine } from './modules/player/hooks/useScoreEngine';
+import { usePlayerContext } from './modules/player/playerContext';
+import { usePracticeSession } from './modules/trainer/hooks/usePracticeSession';
+import { useTuningAndCapo } from './modules/trainer/hooks/useTuningAndCapo';
 import { useAppStore } from './store/useAppStore';
 
 const VideoExportStudioModal = lazy(() =>
@@ -37,11 +43,32 @@ const VideoExportStudioModal = lazy(() =>
   })),
 );
 
-export default function App() {
-  const alphaTabHostRef = useRef<HTMLDivElement>(null);
+function AppShell() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const customSfInputRef = useRef<HTMLInputElement>(null);
-  const studio = useFretzStudio(alphaTabHostRef);
+
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [exportStudioOpen, setExportStudioOpen] = useState(false);
+
+  const player = usePlayerContext();
+  const mixer = useMixerAndAudio();
+  const score = useScoreEngine({
+    onLoadCustomSoundFont: mixer.handleLoadCustomSoundFont,
+    onLoadExternalAudio: mixer.handleLoadExternalAudio,
+  });
+  const tuning = useTuningAndCapo();
+  const practice = usePracticeSession();
+
+  useStudioKeyboardShortcuts({
+    setShortcutsOpen,
+    setPracticeMode: practice.setPracticeMode,
+    onToggleUiHidden: practice.handleToggleUiHidden,
+    onToggleLoop: practice.handleToggleLoop,
+    onSetLoopRange: practice.handleSetLoopRange,
+    onSpeedChange: practice.handleSpeedChange,
+    onMetronomeToggle: practice.handleMetronomeToggle,
+  });
+
   const targetTuningPresetId = useAppStore((s) => s.targetTuningPresetId);
   const transposeSemitones = useAppStore((s) => s.transposeSemitones);
   const capoFret = useAppStore((s) => s.capoFret);
@@ -68,17 +95,10 @@ export default function App() {
   return (
     <div
       className="flex h-dvh w-screen flex-col overflow-hidden bg-[#111215] text-neutral-100"
-      onDrop={studio.handleDrop}
-      onDragOver={studio.handleDragOver}
-      onDragLeave={studio.handleDragLeave}
+      onDrop={score.handleDrop}
+      onDragOver={score.handleDragOver}
+      onDragLeave={score.handleDragLeave}
     >
-      {/* Offscreen host container required by alphaTab Web API */}
-      <div
-        ref={alphaTabHostRef}
-        aria-hidden="true"
-        className="pointer-events-none fixed top-0 -left-[9999px] h-px w-px overflow-hidden opacity-0"
-      />
-
       <input
         ref={fileInputRef}
         type="file"
@@ -86,7 +106,7 @@ export default function App() {
         className="hidden"
         onChange={(event) => {
           const file = event.target.files?.[0];
-          if (file) void studio.handleLoadFile(file);
+          if (file) void score.handleLoadFile(file);
           event.target.value = '';
         }}
       />
@@ -98,13 +118,13 @@ export default function App() {
         className="hidden"
         onChange={(event) => {
           const file = event.target.files?.[0];
-          if (file) void studio.handleLoadCustomSoundFont(file, false);
+          if (file) void mixer.handleLoadCustomSoundFont(file, false);
           event.target.value = '';
         }}
       />
 
       {/* Full-screen Drag & Drop overlay */}
-      {studio.isDragging && (
+      {score.isDragging && (
         <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-[#111215]/88 backdrop-blur-xs">
           <div className="rounded-2xl border border-dashed border-[#3b82f6] bg-[#16181c] px-12 py-9 text-center shadow-2xl">
             <Upload className="mx-auto mb-3 h-8 w-8 text-[#3b82f6]" aria-hidden="true" />
@@ -117,42 +137,42 @@ export default function App() {
       )}
 
       {/* Conditional Mobile Studio Interface vs. Untouched Desktop Studio */}
-      {studio.isMobile ? (
+      {score.isMobile ? (
         <MobileStudioShell
-          activeStringCount={studio.activeStringCount}
-          activeTuning={studio.activeTuning}
-          selectedTrackName={studio.selectedTrack?.name ?? 'Studio Preview'}
-          instrumentFilter={studio.instrumentFilter}
-          instrumentModel={studio.instrumentModel}
-          onInstrumentModelChange={studio.handleInstrumentModelChange}
-          cameraPreset={studio.cameraPreset}
-          onCameraPresetChange={studio.handleCameraPresetChange}
-          targetFps={studio.targetFps}
-          onTargetFpsChange={studio.handleTargetFpsChange}
-          canPlay={studio.canPlay}
-          hasExternalAudio={studio.audioSyncState.enabled}
-          fallbackSynthEnabled={studio.fallbackSynthEnabled}
-          fallbackAutoEnabled={studio.fallbackAutoEnabled}
-          onToggleFallbackSynth={studio.handleToggleFallbackSynth}
+          activeStringCount={score.activeStringCount}
+          activeTuning={score.activeTuning}
+          selectedTrackName={score.selectedTrack?.name ?? 'Studio Preview'}
+          instrumentFilter={score.instrumentFilter}
+          instrumentModel={player.instrumentModel}
+          onInstrumentModelChange={player.handleInstrumentModelChange}
+          cameraPreset={player.cameraPreset}
+          onCameraPresetChange={player.handleCameraPresetChange}
+          targetFps={player.targetFps}
+          onTargetFpsChange={player.handleTargetFpsChange}
+          canPlay={score.canPlay}
+          hasExternalAudio={mixer.audioSyncState.enabled}
+          fallbackSynthEnabled={mixer.fallbackSynthEnabled}
+          fallbackAutoEnabled={mixer.fallbackAutoEnabled}
+          onToggleFallbackSynth={mixer.handleToggleFallbackSynth}
           onOpenFile={() => fileInputRef.current?.click()}
-          onLoadDemo={() => void studio.handleLoadDemo()}
-          onSelectTrack={studio.handleSelectTrack}
-          onPlayPause={studio.handlePlayPause}
-          onStop={studio.handleStop}
-          onToggleLoop={studio.handleToggleLoop}
-          onSpeedChange={studio.handleSpeedChange}
-          onMetronomeToggle={studio.handleMetronomeToggle}
-          onCountInToggle={studio.handleCountInToggle}
-          onSeekMeasure={studio.handleSeekMeasure}
-          onSetLoopRange={studio.handleSetLoopRange}
+          onLoadDemo={() => void score.handleLoadDemo()}
+          onSelectTrack={score.handleSelectTrack}
+          onPlayPause={score.handlePlayPause}
+          onStop={score.handleStop}
+          onToggleLoop={practice.handleToggleLoop}
+          onSpeedChange={practice.handleSpeedChange}
+          onMetronomeToggle={practice.handleMetronomeToggle}
+          onCountInToggle={practice.handleCountInToggle}
+          onSeekMeasure={score.handleSeekMeasure}
+          onSetLoopRange={practice.handleSetLoopRange}
           tuningBadgeText={hasTuningBadge ? tuningBadgeText : null}
           onOpenTuning={() => setTuningOpen(true)}
-          onOpenLibrary={studio.openLibraryDrawer}
+          onOpenLibrary={player.openLibraryDrawer}
         />
       ) : (
         <>
           {/* Sleek 44px Top Studio Bar (stays visible in fullscreen unless UI is explicitly hidden) */}
-          {!studio.uiHidden && (
+          {!practice.uiHidden && (
             <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-white/8 bg-[#16181c] px-3.5">
               <div className="flex min-w-0 items-center gap-3">
                 <div className="flex items-center gap-2">
@@ -162,21 +182,21 @@ export default function App() {
                   <h1 className="text-sm font-semibold tracking-tight text-white">Fretz</h1>
                 </div>
 
-                {studio.metadata && (
+                {score.metadata && (
                   <>
                     <span className="h-4 w-px bg-white/10" aria-hidden="true" />
                     <button
                       type="button"
-                      onClick={() => studio.setLibraryOpen(true)}
+                      onClick={() => player.setLibraryOpen(true)}
                       className="flex min-w-0 items-baseline gap-1.5 rounded px-1.5 py-0.5 text-left transition hover:bg-white/6"
                       title="Open song library"
                     >
                       <span className="truncate text-xs font-medium text-neutral-100">
-                        {studio.metadata.title}
+                        {score.metadata.title}
                       </span>
-                      {studio.metadata.artist && (
+                      {score.metadata.artist && (
                         <span className="hidden truncate text-[11px] text-neutral-500 md:inline">
-                          — {studio.metadata.artist}
+                          — {score.metadata.artist}
                         </span>
                       )}
                     </button>
@@ -185,21 +205,21 @@ export default function App() {
               </div>
 
               <div className="flex shrink-0 items-center gap-2">
-                {!studio.soundFontReady && (
+                {!score.soundFontReady && (
                   <span className="hidden items-center gap-1.5 font-mono text-[10px] text-neutral-400 sm:inline-flex">
                     <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-400" />
-                    <span>Audio {studio.soundFontProgress}%</span>
+                    <span>Audio {score.soundFontProgress}%</span>
                   </span>
                 )}
 
-                {studio.tracks.length > 0 && (
+                {score.tracks.length > 0 && (
                   <select
                     aria-label="Active track"
-                    value={studio.selectedTrackIndex}
-                    onChange={(e) => studio.handleSelectTrack(Number(e.target.value))}
+                    value={score.selectedTrackIndex}
+                    onChange={(e) => score.handleSelectTrack(Number(e.target.value))}
                     className="h-7 max-w-[200px] truncate rounded-md border border-white/10 bg-[#111215] px-2.5 text-xs font-medium text-neutral-100 transition focus:border-[#3b82f6] focus:outline-none"
                   >
-                    {studio.tracks.map((track) => (
+                    {score.tracks.map((track) => (
                       <option key={track.index} value={track.index} className="bg-[#16181c]">
                         {track.name} ({track.stringCount} str)
                       </option>
@@ -207,7 +227,7 @@ export default function App() {
                   </select>
                 )}
 
-                {studio.metadata && hasTuningBadge && (
+                {score.metadata && hasTuningBadge && (
                   <button
                     type="button"
                     onClick={() => setTuningOpen(true)}
@@ -218,10 +238,10 @@ export default function App() {
                   </button>
                 )}
 
-                {studio.metadata && (
+                {score.metadata && (
                   <button
                     type="button"
-                    onClick={() => studio.setExportStudioOpen(true)}
+                    onClick={() => setExportStudioOpen(true)}
                     title="Open Desktop Video Export Studio (9:16 / 16:9)"
                     className="inline-flex h-7 items-center gap-1.5 rounded-md border border-[#3b82f6]/40 bg-[#3b82f6]/15 px-2.5 text-xs font-medium text-blue-100 transition hover:bg-[#3b82f6]/25"
                   >
@@ -235,12 +255,12 @@ export default function App() {
                   onClick={() => fileInputRef.current?.click()}
                   className="inline-flex h-7 items-center gap-1.5 rounded-md border border-white/10 bg-[#1d2026] px-2.5 text-xs font-medium text-neutral-100 transition hover:bg-[#262a33]"
                 >
-                  {studio.fileName ? (
+                  {score.fileName ? (
                     <FileMusic className="h-3.5 w-3.5 text-neutral-300" aria-hidden="true" />
                   ) : (
                     <Upload className="h-3.5 w-3.5 text-neutral-300" aria-hidden="true" />
                   )}
-                  <span>{studio.fileName ? 'Open' : 'Open .gp'}</span>
+                  <span>{score.fileName ? 'Open' : 'Open .gp'}</span>
                 </button>
 
                 <button
@@ -255,7 +275,7 @@ export default function App() {
 
                 <button
                   type="button"
-                  onClick={() => studio.setShortcutsOpen(true)}
+                  onClick={() => setShortcutsOpen(true)}
                   title="Keyboard shortcuts (?)"
                   aria-label="Open keyboard shortcuts"
                   className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-white/8 bg-[#111215] text-neutral-400 transition hover:bg-[#1d2026] hover:text-white"
@@ -265,7 +285,7 @@ export default function App() {
 
                 <button
                   type="button"
-                  onClick={studio.handleToggleUiHidden}
+                  onClick={practice.handleToggleUiHidden}
                   title="Hide UI (H)"
                   aria-label="Hide interface"
                   className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-white/8 bg-[#111215] text-neutral-400 transition hover:bg-[#1d2026] hover:text-white"
@@ -275,12 +295,12 @@ export default function App() {
 
                 <button
                   type="button"
-                  onClick={studio.handleTogglePracticeMode}
-                  title={studio.practiceMode ? 'Exit fullscreen (F)' : 'Fullscreen (F)'}
-                  aria-label={studio.practiceMode ? 'Exit fullscreen' : 'Enter fullscreen'}
+                  onClick={practice.handleTogglePracticeMode}
+                  title={practice.practiceMode ? 'Exit fullscreen (F)' : 'Fullscreen (F)'}
+                  aria-label={practice.practiceMode ? 'Exit fullscreen' : 'Enter fullscreen'}
                   className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-white/8 bg-[#111215] text-neutral-400 transition hover:bg-[#1d2026] hover:text-white"
                 >
-                  {studio.practiceMode ? (
+                  {practice.practiceMode ? (
                     <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
                   ) : (
                     <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -290,10 +310,10 @@ export default function App() {
             </header>
           )}
 
-          {studio.uiHidden && (
+          {practice.uiHidden && (
             <button
               type="button"
-              onClick={studio.handleToggleUiHidden}
+              onClick={practice.handleToggleUiHidden}
               title="Show UI (H)"
               className="fixed top-3 right-3 z-40 inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#0d0f14]/88 px-3 py-1.5 text-xs font-medium text-neutral-100 shadow-lg hover:bg-[#1d2026]"
             >
@@ -303,12 +323,12 @@ export default function App() {
           )}
 
           <main className="flex min-h-0 flex-1 flex-col gap-2 p-2.5">
-            {studio.errorMessage && (
+            {score.errorMessage && (
               <div className="flex shrink-0 items-center justify-between gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
-                <span>{studio.errorMessage}</span>
+                <span>{score.errorMessage}</span>
                 <button
                   type="button"
-                  onClick={studio.dismissError}
+                  onClick={score.dismissError}
                   aria-label="Dismiss error"
                   className="rounded p-0.5 text-rose-200/80 hover:bg-white/10 hover:text-white"
                 >
@@ -317,17 +337,17 @@ export default function App() {
               </div>
             )}
 
-            {studio.metadata ? (
+            {score.metadata ? (
               <ScrollingTabCanvas
-                stringCount={studio.activeStringCount}
-                tuning={studio.activeTuning}
-                onSeekMs={studio.handleSeekMs}
+                stringCount={score.activeStringCount}
+                tuning={score.activeTuning}
+                onSeekMs={score.handleSeekMs}
                 onShiftClickMeasure={(measureIdx) => {
                   const loopStart = useAppStore.getState().loopStartMeasure;
                   if (loopStart === null) {
-                    studio.handleSetLoopRange(measureIdx, measureIdx);
+                    practice.handleSetLoopRange(measureIdx, measureIdx);
                   } else {
-                    studio.handleSetLoopRange(
+                    practice.handleSetLoopRange(
                       Math.min(loopStart, measureIdx),
                       Math.max(loopStart, measureIdx),
                     );
@@ -350,7 +370,7 @@ export default function App() {
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => void studio.handleLoadDemo()}
+                    onClick={() => void score.handleLoadDemo()}
                     className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-[#1d2026] px-3 text-xs font-medium text-neutral-200 transition hover:bg-[#262a33] hover:text-white"
                   >
                     <Play className="h-3 w-3 fill-current" aria-hidden="true" />
@@ -369,18 +389,18 @@ export default function App() {
             )}
 
             <div className="relative min-h-0 flex-1">
-              {!studio.exportStudioOpen && (
+              {!exportStudioOpen && (
                 <FretboardScene
-                  stringCount={studio.activeStringCount}
-                  tuning={studio.activeTuning}
-                  trackName={studio.selectedTrack?.name ?? 'Studio Preview'}
-                  instrumentFilter={studio.instrumentFilter}
-                  instrumentModel={studio.instrumentModel}
-                  onInstrumentModelChange={studio.handleInstrumentModelChange}
-                  cameraPreset={studio.cameraPreset}
-                  onCameraPresetChange={studio.handleCameraPresetChange}
-                  targetFps={studio.targetFps}
-                  onTargetFpsChange={studio.handleTargetFpsChange}
+                  stringCount={score.activeStringCount}
+                  tuning={score.activeTuning}
+                  trackName={score.selectedTrack?.name ?? 'Studio Preview'}
+                  instrumentFilter={score.instrumentFilter}
+                  instrumentModel={player.instrumentModel}
+                  onInstrumentModelChange={player.handleInstrumentModelChange}
+                  cameraPreset={player.cameraPreset}
+                  onCameraPresetChange={player.handleCameraPresetChange}
+                  targetFps={player.targetFps}
+                  onTargetFpsChange={player.handleTargetFpsChange}
                 />
               )}
 
@@ -388,125 +408,131 @@ export default function App() {
                 <FingerLegend />
               </div>
 
-              {studio.metadata && studio.showChords && (
+              {score.metadata && practice.showChords && (
                 <div className="pointer-events-none absolute right-3 bottom-3 z-10">
-                  <ChordCard chord={studio.currentChord} compact />
+                  <ChordCard chord={practice.currentChord} compact />
                 </div>
               )}
             </div>
           </main>
 
-          {!studio.uiHidden && (
+          {!practice.uiHidden && (
             <footer className="shrink-0 border-t border-white/8 bg-[#16181c]">
-              {studio.metadata && (
+              {score.metadata && (
                 <TimelineBar
-                  onSeekMeasure={studio.handleSeekMeasure}
-                  onSetLoopRange={studio.handleSetLoopRange}
+                  onSeekMeasure={score.handleSeekMeasure}
+                  onSetLoopRange={practice.handleSetLoopRange}
                 />
               )}
 
               <TransportBar
-                disabled={!studio.canPlay}
-                hasExternalAudio={studio.audioSyncState.enabled}
-                onPlayPause={studio.handlePlayPause}
-                onStop={studio.handleStop}
-                onToggleLoop={studio.handleToggleLoop}
-                onSpeedChange={studio.handleSpeedChange}
-                onMetronomeToggle={studio.handleMetronomeToggle}
-                onCountInToggle={studio.handleCountInToggle}
-                onSpeedTrainerToggle={studio.handleSpeedTrainerToggle}
-                onOpenLibrary={studio.openLibraryDrawer}
+                disabled={!score.canPlay}
+                hasExternalAudio={mixer.audioSyncState.enabled}
+                onPlayPause={score.handlePlayPause}
+                onStop={score.handleStop}
+                onToggleLoop={practice.handleToggleLoop}
+                onSpeedChange={practice.handleSpeedChange}
+                onMetronomeToggle={practice.handleMetronomeToggle}
+                onCountInToggle={practice.handleCountInToggle}
+                onSpeedTrainerToggle={practice.handleSpeedTrainerToggle}
+                onOpenLibrary={player.openLibraryDrawer}
               />
             </footer>
           )}
         </>
       )}
 
-      {studio.showDiagnostics && (
+      {practice.showDiagnostics && (
         <div className="fixed right-4 bottom-20 z-40 w-[min(92vw,560px)]">
           <div className="relative">
             <button
               type="button"
-              onClick={() => studio.setShowDiagnostics(false)}
+              onClick={() => practice.setShowDiagnostics(false)}
               aria-label="Close diagnostics"
               className="absolute top-3 right-3 z-10 rounded-lg bg-slate-800/90 p-1 text-slate-400 hover:text-white"
             >
               <X className="h-3.5 w-3.5" />
             </button>
             <DiagnosticsPanel
-              measureCount={studio.metadata?.measureCount ?? 0}
-              selectedTrackName={studio.selectedTrack?.name ?? 'None'}
+              measureCount={score.metadata?.measureCount ?? 0}
+              selectedTrackName={score.selectedTrack?.name ?? 'None'}
             />
           </div>
         </div>
       )}
 
-      <ShortcutsModal open={studio.shortcutsOpen} onClose={() => studio.setShortcutsOpen(false)} />
+      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
 
-      {!studio.isMobile && studio.exportStudioOpen && (
+      {!score.isMobile && exportStudioOpen && (
         <Suspense fallback={null}>
           <VideoExportStudioModal
-            open={studio.exportStudioOpen}
-            onClose={() => studio.setExportStudioOpen(false)}
-            stringCount={studio.activeStringCount}
-            tuning={studio.activeTuning}
-            trackName={studio.selectedTrack?.name ?? 'Guitar'}
-            instrumentModel={studio.instrumentModel}
-            onSeekMeasure={studio.handleSeekMeasure}
-            onPlayPause={studio.handlePlayPause}
-            onStop={studio.handleStop}
-            onCaptureAudioStream={studio.handleCaptureAudioStream}
-            onExportAudioRangePcm={studio.handleExportAudioRangePcm}
+            open={exportStudioOpen}
+            onClose={() => setExportStudioOpen(false)}
+            stringCount={score.activeStringCount}
+            tuning={score.activeTuning}
+            trackName={score.selectedTrack?.name ?? 'Guitar'}
+            instrumentModel={player.instrumentModel}
+            onSeekMeasure={score.handleSeekMeasure}
+            onPlayPause={score.handlePlayPause}
+            onStop={score.handleStop}
+            onCaptureAudioStream={score.handleCaptureAudioStream}
+            onExportAudioRangePcm={score.handleExportAudioRangePcm}
           />
         </Suspense>
       )}
 
       <TuningDrawer
-        onTargetTuningChange={studio.handleTargetTuningChange}
-        onTransposeChange={studio.handleTransposeChange}
-        onCapoEnabledChange={studio.handleCapoEnabledChange}
-        onCapoAutoChange={studio.handleCapoAutoChange}
-        onCapoFretChange={studio.handleCapoFretChange}
-        onResetTuning={studio.handleResetTuning}
+        onTargetTuningChange={tuning.handleTargetTuningChange}
+        onTransposeChange={tuning.handleTransposeChange}
+        onCapoEnabledChange={tuning.handleCapoEnabledChange}
+        onCapoAutoChange={tuning.handleCapoAutoChange}
+        onCapoFretChange={tuning.handleCapoFretChange}
+        onResetTuning={tuning.handleResetTuning}
       />
 
       <SettingsDrawer
-        onColorThemeChange={studio.handleColorThemeChange}
-        onToggleDynamicBackground={studio.handleToggleDynamicBackground}
+        onColorThemeChange={player.handleColorThemeChange}
+        onToggleDynamicBackground={player.handleToggleDynamicBackground}
       />
 
       <LibraryDrawer
-        open={studio.libraryOpen}
-        onClose={() => studio.setLibraryOpen(false)}
-        songHistory={studio.songHistory}
-        activeSongId={studio.activeSongId}
-        savedLoops={studio.savedLoops}
-        audioSync={studio.audioSyncState}
-        onLoadDemo={() => void studio.handleLoadDemo()}
-        onLoadBuffer={studio.handleLoadBuffer}
-        onLoadSavedSong={(song) => void studio.handleLoadSavedSong(song)}
-        onDeleteSavedSong={(id) => void studio.handleDeleteSavedSong(id)}
-        onSaveCurrentLoop={(label) => void studio.handleSaveCurrentLoop(label)}
-        onApplySavedLoop={studio.handleApplySavedLoop}
-        onDeleteSavedLoop={(id) => void studio.handleDeleteSavedLoop(id)}
-        onLoadExternalAudio={(file) => void studio.handleLoadExternalAudio(file)}
-        onUnloadExternalAudio={studio.handleUnloadExternalAudio}
-        onToggleExternalAudio={studio.handleToggleExternalAudio}
-        onAudioOffsetChange={studio.handleAudioOffsetChange}
-        onAudioVolumeChange={studio.handleAudioVolumeChange}
+        open={player.libraryOpen}
+        onClose={() => player.setLibraryOpen(false)}
+        songHistory={player.songHistory}
+        activeSongId={player.activeSongId}
+        savedLoops={player.savedLoops}
+        audioSync={mixer.audioSyncState}
+        onLoadDemo={() => void score.handleLoadDemo()}
+        onLoadBuffer={score.handleLoadBuffer}
+        onLoadSavedSong={(song) => void score.handleLoadSavedSong(song)}
+        onDeleteSavedSong={(id) => void score.handleDeleteSavedSong(id)}
+        onSaveCurrentLoop={(label) => void practice.handleSaveCurrentLoop(label)}
+        onApplySavedLoop={practice.handleApplySavedLoop}
+        onDeleteSavedLoop={(id) => void practice.handleDeleteSavedLoop(id)}
+        onLoadExternalAudio={(file) => void mixer.handleLoadExternalAudio(file)}
+        onUnloadExternalAudio={mixer.handleUnloadExternalAudio}
+        onToggleExternalAudio={mixer.handleToggleExternalAudio}
+        onAudioOffsetChange={mixer.handleAudioOffsetChange}
+        onAudioVolumeChange={mixer.handleAudioVolumeChange}
       />
 
       <MixerDrawer
-        onSelectTrack={studio.handleSelectTrack}
-        onToggleMute={studio.handleToggleMute}
-        onToggleSolo={studio.handleToggleSolo}
-        onVolumeChange={studio.handleVolumeChange}
-        onSelectBuiltInSoundFont={studio.handleSelectBuiltInSoundFont}
-        onLoadCustomSoundFont={(file, append) =>
-          void studio.handleLoadCustomSoundFont(file, append)
-        }
-        onResetSoundFontLayers={studio.handleResetSoundFontLayers}
+        onSelectTrack={score.handleSelectTrack}
+        onToggleMute={mixer.handleToggleMute}
+        onToggleSolo={mixer.handleToggleSolo}
+        onVolumeChange={mixer.handleVolumeChange}
+        onSelectBuiltInSoundFont={mixer.handleSelectBuiltInSoundFont}
+        onLoadCustomSoundFont={(file, append) => void mixer.handleLoadCustomSoundFont(file, append)}
+        onResetSoundFontLayers={mixer.handleResetSoundFontLayers}
       />
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <PlayerProvider>
+      <AppShell />
+    </PlayerProvider>
   );
 }
