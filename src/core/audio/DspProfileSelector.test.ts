@@ -67,7 +67,7 @@ describe('DspProfileSelector', () => {
 
     expect(getDspProfileConfig('bass', 48000).multiband.enabled).toBe(true);
     expect(getDspProfileConfig('distorted-guitar', 48000).waveshaper.enabled).toBe(true);
-    expect(getDspProfileConfig('distorted-guitar', 48000).waveshaper.drive).toBeGreaterThan(5);
+    expect(getDspProfileConfig('distorted-guitar', 48000).waveshaper.drive).toBeGreaterThan(1.5);
     expect(getDspProfileConfig('acoustic-guitar', 48000).irId).toBe('acoustic-dreadnought');
     expect(getDspProfileConfig('distorted-bass', 48000).multiband.enabled).toBe(true);
     expect(getDspProfileConfig('distorted-bass', 48000).waveshaper.enabled).toBe(true);

@@ -363,7 +363,7 @@ class FretzDspWorkletProcessor extends AudioWorkletProcessor {
     this.activePartitions = count;
   }
 
-  process(_inputs, outputs) {
+  process(inputs, outputs) {
     if (this.failed || !this.ready || !this.wasm) {
       return true;
     }
@@ -374,50 +374,64 @@ class FretzDspWorkletProcessor extends AudioWorkletProcessor {
     const outR = output[1] || output[0];
     const blockLen = outL.length;
 
+    const input = inputs && inputs[0];
+    const hasInput = Boolean(input && input.length > 0 && input[0] && input[0].length > 0);
+
     try {
       const f32 = this.f32;
       const mixBase = MEM.MIX_BUF >> 2;
-      f32.fill(0, mixBase, mixBase + blockLen);
-
       let activeVoiceCount = 0;
 
-      // 1. Mix active polyphonic voices in WASM linear memory
-      for (let i = 0; i < MAX_VOICES; i++) {
-        const v = this.voices[i];
-        if (!v.active) continue;
-        const slot = this.slots[v.slotIndex];
-        if (!slot || slot.len < 2) {
-          v.active = false;
-          continue;
+      if (hasInput) {
+        // Insert DSP FX mode: process live stereo audio from alphaTab SoundFont
+        // (preserves 100% of real guitar/bass sustain, slides, bends, vibrato, H/P, harmonics!)
+        const inL = input[0];
+        const inR = input[1] || inL;
+        for (let i = 0; i < blockLen; i++) {
+          f32[mixBase + i] = 0.5 * ((inL[i] || 0) + (inR[i] || 0));
         }
+        activeVoiceCount = 1;
+      } else {
+        f32.fill(0, mixBase, mixBase + blockLen);
 
-        if (v.releasing) {
-          v.releaseEnv -= v.releaseStep * blockLen;
-          if (v.releaseEnv <= 0.001) {
+        // Standalone sampler mode (mix active polyphonic voices in WASM linear memory)
+        for (let i = 0; i < MAX_VOICES; i++) {
+          const v = this.voices[i];
+          if (!v.active) continue;
+          const slot = this.slots[v.slotIndex];
+          if (!slot || slot.len < 2) {
             v.active = false;
             continue;
           }
-        } else if (v.ageSamples >= v.maxSamples) {
-          v.releasing = true;
-        }
 
-        const effectiveGain = v.gain * (v.releasing ? Math.max(0, v.releaseEnv) : 1);
-        const nextPos = this.wasm.mix_circular_voice(
-          slot.ptr,
-          slot.len,
-          v.readPos,
-          v.pitchRatio,
-          effectiveGain,
-          MEM.MIX_BUF,
-          blockLen,
-        );
+          if (v.releasing) {
+            v.releaseEnv -= v.releaseStep * blockLen;
+            if (v.releaseEnv <= 0.001) {
+              v.active = false;
+              continue;
+            }
+          } else if (v.ageSamples >= v.maxSamples) {
+            v.releasing = true;
+          }
 
-        v.ageSamples += blockLen;
-        if (nextPos < 0) {
-          v.active = false;
-        } else {
-          v.readPos = nextPos;
-          activeVoiceCount += 1;
+          const effectiveGain = v.gain * (v.releasing ? Math.max(0, v.releaseEnv) : 1);
+          const nextPos = this.wasm.mix_circular_voice(
+            slot.ptr,
+            slot.len,
+            v.readPos,
+            v.pitchRatio,
+            effectiveGain,
+            MEM.MIX_BUF,
+            blockLen,
+          );
+
+          v.ageSamples += blockLen;
+          if (nextPos < 0) {
+            v.active = false;
+          } else {
+            v.readPos = nextPos;
+            activeVoiceCount += 1;
+          }
         }
       }
 
@@ -515,10 +529,22 @@ class FretzDspWorkletProcessor extends AudioWorkletProcessor {
         if (s > 0.98) s = 0.98 + (s - 0.98) / (1 + Math.abs(s - 0.98) * 8);
         else if (s < -0.98) s = -0.98 + (s + 0.98) / (1 + Math.abs(s + 0.98) * 8);
 
-        outL[i] = s;
-        if (outR !== outL) {
-          // Very subtle stereo imaging (~15% 1-sample cross-blend) so cab feels spacious
-          outR[i] = s * 0.9 + prevSample * 0.1;
+        if (hasInput) {
+          // Preserve original stereo image from alphaTab while layering processed DSP tone
+          const inL = input[0][i] || 0;
+          const inR = (input[1] ? input[1][i] : inL) || 0;
+          const wet = 0.55;
+          const dry = 1 - wet;
+          outL[i] = inL * dry + s * wet;
+          if (outR !== outL) {
+            outR[i] = inR * dry + (s * 0.92 + prevSample * 0.08) * wet;
+          }
+        } else {
+          outL[i] = s;
+          if (outR !== outL) {
+            // Very subtle stereo imaging (~10% 1-sample cross-blend) so cab feels spacious
+            outR[i] = s * 0.9 + prevSample * 0.1;
+          }
         }
         prevSample = s;
       }

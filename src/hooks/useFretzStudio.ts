@@ -58,7 +58,8 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
   const audioSyncRef = useRef<IExternalAudioSync | null>(null);
   const fallbackSynthRef = useRef<IAudioSynthEngine | null>(null);
   const audioEngineRef = useRef<AudioEngineManager | null>(null);
-  const hybridMutedTrackRef = useRef<number | null>(null);
+  const detachInsertRef = useRef<(() => void) | null>(null);
+  const attachedInsertNodeRef = useRef<AudioNode | null>(null);
   const audioSyncEnabledRef = useRef(false);
   const fallbackSynthEnabledRef = useRef(false);
   const pendingFileBufferRef = useRef<{ fileName: string; buffer: ArrayBuffer } | null>(null);
@@ -110,38 +111,27 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     const mgr = audioEngineRef.current;
     if (!bridge || !mgr) return;
 
-    const state = useAppStore.getState();
-    const activeTrack = state.tracks.find((t) => t.index === state.selectedTrackIndex) ?? null;
-    const isGuitarOrBass =
-      activeTrack?.instrument === 'Guitar' || activeTrack?.instrument === 'Bass';
-    const shouldUseHybrid =
+    const shouldAttachInsert =
       mgr.getActiveMode() === 'hybrid-wasm' &&
+      mgr.isInsertMode() &&
       !audioSyncEnabledRef.current &&
-      !fallbackSynthEnabledRef.current &&
-      Boolean(activeTrack) &&
-      isGuitarOrBass;
+      !fallbackSynthEnabledRef.current;
 
-    if (shouldUseHybrid && activeTrack) {
-      if (
-        hybridMutedTrackRef.current !== null &&
-        hybridMutedTrackRef.current !== activeTrack.index
-      ) {
-        const prevTrack = state.tracks.find((t) => t.index === hybridMutedTrackRef.current);
-        bridge.setTrackMute(hybridMutedTrackRef.current, prevTrack?.isMuted ?? false);
+    const insertNode = shouldAttachInsert ? mgr.getInsertNode() : null;
+
+    if (insertNode) {
+      if (attachedInsertNodeRef.current !== insertNode) {
+        detachInsertRef.current?.();
+        detachInsertRef.current = bridge.attachOutputInsert(insertNode);
+        attachedInsertNodeRef.current = detachInsertRef.current ? insertNode : null;
       }
-
-      const anySolo = state.tracks.some((t) => t.isSolo);
-      const isAudible = anySolo ? activeTrack.isSolo : !activeTrack.isMuted;
-
-      bridge.setTrackMute(activeTrack.index, true);
-      hybridMutedTrackRef.current = activeTrack.index;
-      mgr.setEnabled(isAudible);
-      mgr.setMasterVolume(Math.max(0.15, activeTrack.volume));
+      mgr.setEnabled(true);
+      mgr.setMasterVolume(1);
     } else {
-      if (hybridMutedTrackRef.current !== null) {
-        const prevTrack = state.tracks.find((t) => t.index === hybridMutedTrackRef.current);
-        bridge.setTrackMute(hybridMutedTrackRef.current, prevTrack?.isMuted ?? false);
-        hybridMutedTrackRef.current = null;
+      if (detachInsertRef.current) {
+        detachInsertRef.current();
+        detachInsertRef.current = null;
+        attachedInsertNodeRef.current = null;
       }
       if (!fallbackSynthEnabledRef.current) {
         mgr.setEnabled(false);
@@ -220,7 +210,6 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
           setPlaybackTrackData(data.notesByTrack[initialTrackIndex] ?? [], data.measures);
           wakeFrameScheduler(900);
 
-          hybridMutedTrackRef.current = null;
           useAppStore
             .getState()
             .setScoreLoaded(data.metadata, data.measures, data.tracks, noteCounts);
@@ -249,6 +238,12 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
         },
         onSoundFontProgress: (percent, loaded) => {
           useAppStore.getState().setSoundFontProgress(percent, loaded);
+        },
+        onPlayerReady: () => {
+          const outCtx = bridgeRef.current?.getOutputAudioContext() ?? null;
+          if (outCtx) {
+            void engineManager.setInsertContext(outCtx);
+          }
         },
         onPlaybackStateChange: (isPlaying) => {
           playbackRef.isPlaying = isPlaying;
@@ -312,11 +307,13 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     bridgeRef.current = bridge;
 
     return () => {
+      detachInsertRef.current?.();
+      detachInsertRef.current = null;
+      attachedInsertNodeRef.current = null;
       unsubscribeEngine();
       engineManager.dispose();
       audioEngineRef.current = null;
       fallbackSynthRef.current = null;
-      hybridMutedTrackRef.current = null;
       audioEngine.dispose();
       audioSyncRef.current = null;
       bridge.dispose();
@@ -764,37 +761,20 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     [applyTuningAndPitch],
   );
 
-  const handleToggleMute = useCallback(
-    (trackIndex: number, nextMuted: boolean) => {
-      useAppStore.getState().updateTrackState(trackIndex, { isMuted: nextMuted });
-      if (hybridMutedTrackRef.current === trackIndex) {
-        syncAudioRouting();
-      } else {
-        bridgeRef.current?.setTrackMute(trackIndex, nextMuted);
-      }
-    },
-    [syncAudioRouting],
-  );
+  const handleToggleMute = useCallback((trackIndex: number, nextMuted: boolean) => {
+    bridgeRef.current?.setTrackMute(trackIndex, nextMuted);
+    useAppStore.getState().updateTrackState(trackIndex, { isMuted: nextMuted });
+  }, []);
 
-  const handleToggleSolo = useCallback(
-    (trackIndex: number, nextSolo: boolean) => {
-      bridgeRef.current?.setTrackSolo(trackIndex, nextSolo);
-      useAppStore.getState().updateTrackState(trackIndex, { isSolo: nextSolo });
-      syncAudioRouting();
-    },
-    [syncAudioRouting],
-  );
+  const handleToggleSolo = useCallback((trackIndex: number, nextSolo: boolean) => {
+    bridgeRef.current?.setTrackSolo(trackIndex, nextSolo);
+    useAppStore.getState().updateTrackState(trackIndex, { isSolo: nextSolo });
+  }, []);
 
-  const handleVolumeChange = useCallback(
-    (trackIndex: number, volume: number) => {
-      bridgeRef.current?.setTrackVolume(trackIndex, volume);
-      useAppStore.getState().updateTrackState(trackIndex, { volume });
-      if (hybridMutedTrackRef.current === trackIndex) {
-        syncAudioRouting();
-      }
-    },
-    [syncAudioRouting],
-  );
+  const handleVolumeChange = useCallback((trackIndex: number, volume: number) => {
+    bridgeRef.current?.setTrackVolume(trackIndex, volume);
+    useAppStore.getState().updateTrackState(trackIndex, { volume });
+  }, []);
 
   const handleSpeedChange = useCallback((speed: number) => {
     playbackRef.playbackSpeed = speed;

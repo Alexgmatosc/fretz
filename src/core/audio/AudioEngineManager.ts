@@ -55,6 +55,7 @@ export class AudioEngineManager implements IAudioEngine {
   private readonly listeners = new Set<(snapshot: AudioEngineSnapshot) => void>();
 
   private hybridEngine: IAudioEngine | null = null;
+  private insertContext: AudioContext | null = null;
   private preferredMode: AudioEngineMode;
   private activeMode: AudioEngineMode = 'native-fallback';
   private status: AudioEngineStatus = 'initializing';
@@ -94,6 +95,29 @@ export class AudioEngineManager implements IAudioEngine {
     await this.startHybridEngine();
   }
 
+  public async setInsertContext(ctx: AudioContext | null): Promise<void> {
+    if (this.disposed || this.insertContext === ctx) return;
+    this.insertContext = ctx;
+    if (this.preferredMode === 'hybrid-wasm' && ctx) {
+      await this.startHybridEngine();
+    }
+  }
+
+  public getInsertNode(): AudioNode | null {
+    if (this.activeMode !== 'hybrid-wasm' || !this.hybridEngine) return null;
+    if (this.hybridEngine instanceof HybridWasmAudioEngine) {
+      return this.hybridEngine.getInsertNode();
+    }
+    return null;
+  }
+
+  public isInsertMode(): boolean {
+    if (this.hybridEngine instanceof HybridWasmAudioEngine) {
+      return this.hybridEngine.isInsertMode();
+    }
+    return false;
+  }
+
   private async startHybridEngine(): Promise<void> {
     this.capabilities = this.detectCaps();
     if (!this.capabilities.supported) {
@@ -127,7 +151,11 @@ export class AudioEngineManager implements IAudioEngine {
         });
 
     try {
-      await engine.init();
+      if (engine instanceof HybridWasmAudioEngine && this.insertContext) {
+        await engine.init(this.insertContext);
+      } else {
+        await engine.init();
+      }
       if (this.disposed) {
         engine.dispose();
         return;

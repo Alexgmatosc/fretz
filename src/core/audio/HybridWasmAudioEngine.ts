@@ -87,6 +87,8 @@ export class HybridWasmAudioEngine implements IAudioEngine {
   ) => AudioWorkletNode;
 
   private ctx: AudioContext | null = null;
+  private ownsContext = false;
+  private insertMode = false;
   private workletNode: AudioWorkletNode | null = null;
   private masterGainNode: GainNode | null = null;
   private sampleBank: MultiLayerSampleBank | null = null;
@@ -131,11 +133,11 @@ export class HybridWasmAudioEngine implements IAudioEngine {
     this.workletNodeFactory = options.workletNodeFactory;
   }
 
-  public async init(): Promise<void> {
+  public async init(externalContext?: AudioContext): Promise<void> {
     if (this.initialized || this.disposed) return;
 
     const caps = detectAudioCapabilities();
-    if (!caps.supported && !this.audioContextFactory) {
+    if (!caps.supported && !this.audioContextFactory && !externalContext) {
       throw new Error(caps.reason ?? 'Hybrid WASM audio is not supported.');
     }
 
@@ -157,15 +159,23 @@ export class HybridWasmAudioEngine implements IAudioEngine {
     const [wasmBytes, manifest] = await Promise.all([wasmPromise, manifestPromise]);
     if (this.disposed) return;
 
-    // 2. Create AudioContext (preferred 48 kHz for cabinet IR accuracy & low latency)
+    // 2. Attach to alphaTab's AudioContext (insert FX mode) or create a dedicated AudioContext
     let ctx: AudioContext;
-    if (this.audioContextFactory) {
+    if (externalContext) {
+      ctx = externalContext;
+      this.ownsContext = false;
+      this.insertMode = true;
+    } else if (this.audioContextFactory) {
       ctx = this.audioContextFactory();
+      this.ownsContext = true;
+      this.insertMode = false;
     } else {
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       ctx = new AudioCtx({ latencyHint: 'interactive' });
+      this.ownsContext = true;
+      this.insertMode = false;
     }
     this.ctx = ctx;
 
@@ -176,7 +186,7 @@ export class HybridWasmAudioEngine implements IAudioEngine {
     // 3. Register AudioWorklet processor
     await ctx.audioWorklet.addModule(this.workletUrl);
     if (this.disposed) {
-      void ctx.close().catch(() => {});
+      if (this.ownsContext) void ctx.close().catch(() => {});
       return;
     }
 
@@ -197,7 +207,7 @@ export class HybridWasmAudioEngine implements IAudioEngine {
 
     // 5. Instantiate AudioWorkletNode with WASM bytes cloned cleanly
     const nodeOptions: AudioWorkletNodeOptions = {
-      numberOfInputs: 0,
+      numberOfInputs: this.insertMode ? 1 : 0,
       numberOfOutputs: 1,
       outputChannelCount: [2],
       processorOptions: {
@@ -211,12 +221,13 @@ export class HybridWasmAudioEngine implements IAudioEngine {
 
     this.workletNode = node;
 
-    const gainNode = ctx.createGain();
-    gainNode.gain.value = this.enabled ? this.masterVolume : 0;
-    this.masterGainNode = gainNode;
-
-    node.connect(gainNode);
-    gainNode.connect(ctx.destination);
+    if (!this.insertMode) {
+      const gainNode = ctx.createGain();
+      gainNode.gain.value = this.enabled ? this.masterVolume : 0;
+      this.masterGainNode = gainNode;
+      node.connect(gainNode);
+      gainNode.connect(ctx.destination);
+    }
 
     // 6. Listen for readiness, telemetry, and runtime errors (for transparent fallback)
     await new Promise<void>((resolve, reject) => {
@@ -282,6 +293,14 @@ export class HybridWasmAudioEngine implements IAudioEngine {
 
   public isInitialized(): boolean {
     return this.initialized && !this.disposed;
+  }
+
+  public isInsertMode(): boolean {
+    return this.insertMode;
+  }
+
+  public getInsertNode(): AudioNode | null {
+    return this.workletNode;
   }
 
   public setEnabled(enabled: boolean): void {
@@ -414,6 +433,11 @@ export class HybridWasmAudioEngine implements IAudioEngine {
   }
 
   public syncActiveNotes(activeNotes: NoteEvent[], isPlaying: boolean): void {
+    // In insert FX mode, alphaTab's SoundFont renders all notes, bends, slides,
+    // vibrato, harmonics, and sustain cleanly through this worklet's input bus.
+    if (this.insertMode) {
+      return;
+    }
     if (!this.enabled || !this.initialized || !this.ctx || !this.workletNode || !this.sampleBank) {
       if (!isPlaying) {
         this.lastPlayedIds.clear();
@@ -540,7 +564,9 @@ export class HybridWasmAudioEngine implements IAudioEngine {
     }
 
     if (this.ctx) {
-      void this.ctx.close().catch(() => {});
+      if (this.ownsContext) {
+        void this.ctx.close().catch(() => {});
+      }
       this.ctx = null;
     }
   }

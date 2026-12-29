@@ -64,6 +64,7 @@ export function TransportBar({
   const tuningMode = useAppStore((s) => s.tuningMode);
   const targetTuningPresetId = useAppStore((s) => s.targetTuningPresetId);
   const transposeSemitones = useAppStore((s) => s.transposeSemitones);
+  const audioEngineActive = useAppStore((s) => s.audioEngineActive);
 
   const beatDotsRef = useRef<HTMLDivElement>(null);
 
@@ -382,7 +383,7 @@ export function TransportBar({
             type="button"
             aria-pressed={mixerOpen}
             onClick={() => setMixerOpen(!mixerOpen)}
-            title="Band Mixer & SoundFont"
+            title="Band Mixer, Hybrid WASM DSP & SoundFont"
             className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition ${
               mixerOpen
                 ? 'border-[#3b82f6]/60 bg-[#3b82f6]/18 text-white'
@@ -391,6 +392,12 @@ export function TransportBar({
           >
             <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Mixer</span>
+            {audioEngineActive === 'hybrid-wasm' && (
+              <span className="inline-flex items-center gap-1 rounded bg-emerald-500/20 px-1 py-0.5 font-mono text-[9px] font-semibold text-emerald-300">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                WASM
+              </span>
+            )}
           </button>
 
           <button

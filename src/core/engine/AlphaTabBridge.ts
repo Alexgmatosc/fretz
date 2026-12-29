@@ -693,6 +693,64 @@ export class AlphaTabBridge implements IScoreEngine {
     return this.loadedData;
   }
 
+  public getOutputAudioContext(): AudioContext | null {
+    if (this.isDisposed) return null;
+    try {
+      const output = this.api.player?.output as
+        | {
+            context?: AudioContext | null;
+            _context?: AudioContext | null;
+          }
+        | undefined;
+      return output?.context ?? output?._context ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Splices a Web Audio DSP node (such as the Hybrid WASM AudioWorkletNode)
+   * inline before alphaTab's output destination so ALL SoundFont notes,
+   * bends, slides, vibrato, harmonics, and sustain flow cleanly through WASM DSP.
+   */
+  public attachOutputInsert(node: AudioNode): (() => void) | null {
+    if (this.isDisposed) return null;
+    try {
+      const output = this.api.player?.output as
+        | {
+            context?: AudioContext | null;
+            destination?: AudioNode | null;
+          }
+        | undefined;
+      const ctx = output?.context;
+      if (!output || !ctx) return null;
+
+      const previousDest = output.destination ?? null;
+      node.connect(previousDest ?? ctx.destination);
+      output.destination = node;
+
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        try {
+          if (output.destination === node) {
+            output.destination = previousDest;
+          }
+        } catch {
+          // Player output may already be destroyed
+        }
+        try {
+          node.disconnect();
+        } catch {
+          // Ignore disconnect errors
+        }
+      };
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * Taps into alphaTab's official public `IWebAudioSynthOutput` (`context` & `destination`)
    * to capture a sample-accurate stereo MediaStream (respecting mute/solo/volume) for
