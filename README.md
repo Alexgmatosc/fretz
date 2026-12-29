@@ -13,7 +13,9 @@ Live demo: **https://fretz.alexmatos.dev**
 - **60 FPS Scrolling 2D Tablature:** Frame-interpolated Canvas 2D renderer synchronized via `alphaTab`'s `tickCache` (exact unrolled repeats, alternate endings, simile marks `%`/`%%`, and speed-locked timestamps from `25%` to `150%`).
 - **Tuning Interpolation & Pitch-to-Fret Remapping:** Play any song in another guitar/bass tuning or transpose `±12` semitones — Fretz recalculates ergonomic frets with automatic `±12 st` octave fallback reflected in both visuals and synthesized MIDI audio.
 - **Desktop & Mobile Studio UI:** Songsterr / Guitar Pro-inspired desktop console plus an auto-detected mobile studio shell (`MobileStudioShell`) keeping both the 2D tab and 3D instrument always visible, with iOS audio unlock and a zero-dependency Web Audio API fallback synthesizer (`FallbackSynth`).
-- **Practice Suite & Persistence:** Multitrack Band Mixer (Volume, Mute, Solo, SoundFont switcher & custom `.sf2`/`.sf3` layering), direct `Clip` (Loop A–B) toggle, Speed Trainer, Metronome + Count-in, opt-in mathematical Chord Card ($\mathbb{Z}_{12}$ + Krumhansl-Schmuckler), IndexedDB song/loop history, and local `.mp3`/`.wav` backing track sync.
+- **Practice Suite & Persistence:** Multitrack Band Mixer (Volume, Mute, Solo, SoundFont switcher & custom `.sf2`/`.sf3` layering), direct `Clip` (Loop A–B) toggle, Speed Trainer, Metronome + Count-in, opt-in mathematical Chord Card ($\mathbb{Z}_{12}$ + Krumhansl-Schmuckler), IndexedDB song/loop history, Google Drive cloud library sync, and local `.mp3`/`.wav` backing track sync.
+- **Desktop Video Export Studio:** Dedicated offline MP4 (`H.264` + `AAC-LC`) renderer via WebCodecs + `mp4-muxer` (`9:16` vertical Shorts/Reels/TikTok and `16:9` horizontal, `30/60/90 FPS`, `1080p`/`720p`), difficulty-reactive dynamic backgrounds, studio softbox reflections & GLSL atmosphere shader, safe-zone guides, and seamless loopable intro/outro animations.
+- **Modular Architecture:** Strict UI-agnostic `src/core/` layer with documented cross-platform contracts (`docs/ARCHITECTURE.md`).
 
 ## Keyboard Shortcuts
 
@@ -38,6 +40,8 @@ Press `?` anywhere in the studio to toggle the shortcuts overlay. Shortcuts are 
 npm install
 npm run dev
 ```
+
+> **Note on Google Drive Cloud Library locally:** Plain `npm run dev` (Vite only) does not serve Vercel serverless functions, so `/api/drive-songs` and `/api/drive-file` will return `404`. To test the zero-key Google Drive proxy locally, run `vercel dev` instead (or configure an optional Google Drive API Key directly in the Library drawer's Drive settings).
 
 ## Verification & Testing
 

@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-29
+
+### Added
+
+- **Google Drive Cloud Library (PR #10):** Zero-key Vercel serverless proxies (`api/drive-songs.ts`, `api/drive-file.ts`) and `GoogleDriveSection` inside `LibraryDrawer` for browsing and loading link-shared `.gp*` folders directly into the studio.
+- **Desktop Video Export Studio (#20):** Dedicated desktop-only modal (`VideoExportStudioModal`, `StudioFretboardStage`, `VideoExportEngine`, `OfflineMp4Exporter`) with:
+  - Deterministic offline frame-by-frame **MP4 (`H.264` + `AAC-LC`, `fastStart`)** rendering via WebCodecs + `mp4-muxer` at `30 / 60 / 90 FPS` and `1080p` / `720p Fast`, powered by alphaTab's offline `api.exportAudio()` worker.
+  - Vertical **9:16** (Reels / TikTok / YouTube Shorts) and horizontal **16:9** formats, verified organic safe-zone overlays (`SafeZoneOverlay`), editable multi-line wrapped bottom-left title/artist/track, floating transparent 2D tab (`Off` / `Floating` / `Card`), custom background image support (`idb-keyval`), and symmetric loopable `1.0 s` intro/outro zoom animations.
+  - Studio-exclusive procedural `PMREMGenerator` softbox reflections (`StudioSoftboxEnvironment`), `maxAnisotropy` material polish, and custom GLSL volumetric atmosphere shader (`StudioAtmosphereShader`).
+- **Difficulty-Reactive Dynamic Backgrounds (#19):** Pure O(N) `DifficultyAnalyzer` scoring attack density (NPS), fretboard travel, chord span complexity, and techniques per measure, driving `DynamicBackdrop` in `FretboardScene` with a persisted `Dynamic BG` toggle on desktop and mobile.
+- **Open-String Red Vibration & Look-Ahead (#14):** Open ringing strings (`fret === 0`) hide fretboard focus discs/orbs, show a growing red pre-glow during the look-ahead window, and vibrate red from nut to bridge on impact.
+- **Modular Architecture & Cross-Platform Contracts (#16):** Formalized `IScoreEngine`, `IAudioSynthEngine`, and `IExternalAudioSync` in `src/core/engine/contracts.ts`, extracted pure `ScoreNormalizer.ts` from `AlphaTabBridge.ts`, extracted `useStudioKeyboardShortcuts.ts` from `useFretzStudio.ts`, added automated `src/core/architecture.test.ts` boundary checks, and documented the native Rust/C++/WASM & VST3/AU migration map in `docs/ARCHITECTURE.md`.
+
+### Changed
+
+- **Portrait / Mobile 3D Neck Angle:** Automatically tilts the 3D fretboard steeper (`~54°`) on mobile and vertical viewports and moves enlarged fret numbers to the upper-right side of the neck.
+- **Camera Framing:** Excluded open strings (`fret === 0`) from phrase-window framing and containment zoom calculations in both `FretboardScene` and `StudioFretboardStage`.
+- **2D Tab Colors:** Aligned open strings to vivid red (`#ef4444`) with enhanced contrast, active glow, and transparent floating export mode in `ScrollingTabCanvas`.
+
+### Fixed
+
+- **Memory & Long-Session Stability (#17):** Disconnected `FallbackSynth` voice nodes in `onended`, cached reusable muted-pluck noise buffer, suspended `AudioContext` when disabled, cleared score/AST references on `AlphaTabBridge.dispose()`, and eliminated per-frame `new Map()` / `new Set()` allocations in `DynamicStrings` and `FretNumbers`.
+- Reset `ctx.globalAlpha` in `ScrollingTabCanvas` to prevent scrolling ghosting trails, removed harsh note/string shadows in `StudioFretboardStage`, and unmounted the background practice 3D scene during Studio export to eliminate duplicate WebGL rendering.
+
 ## [0.6.0] - 2026-12-28
 
 ### Added
@@ -84,7 +108,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Drag & Drop Guitar Pro file loading (`.gp`, `.gp3`, `.gp4`, `.gp5`, `.gpx`) with local SoundFont playback, multitrack mixer, and real-time 2D scrolling tablature synchronized with a 3D guitar/bass fretboard.
 - Mathematical chord analysis (`ChordResolver` in Z12 with Krumhansl-Schmuckler key estimation), Speed Trainer, IndexedDB song/loop persistence, local MP3/WAV audio sync, and thermal-friendly 30/60 FPS demand rendering.
 
-[Unreleased]: https://github.com/Alexgmatosc/fretz/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/Alexgmatosc/fretz/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/Alexgmatosc/fretz/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/Alexgmatosc/fretz/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/Alexgmatosc/fretz/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Alexgmatosc/fretz/compare/v0.3.0...v0.4.0
