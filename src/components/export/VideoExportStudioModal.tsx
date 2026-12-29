@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Download, Film, ImagePlus, Loader2, Play, Square, Trash2, Video, X } from 'lucide-react';
 import {
+  isWebCodecsMp4Supported,
+  renderOfflineMp4Video,
+} from '../../core/export/OfflineMp4Exporter';
+import {
   buildExportFileName,
   createCachedExportLayers,
   drawFastCachedStudioFrame,
@@ -41,6 +45,15 @@ interface VideoExportStudioModalProps {
   onPlayPause: () => void;
   onStop: () => void;
   onCaptureAudioStream: () => { stream: MediaStream; release: () => void } | null;
+  onExportAudioRangePcm: (
+    startMeasure: number,
+    endMeasure: number,
+    options?: {
+      sampleRate?: number;
+      onProgress?: (fraction: number) => void;
+      isCancelled?: () => boolean;
+    },
+  ) => Promise<{ samples: Float32Array; sampleRate: number; durationMs: number }>;
 }
 
 function formatSec(ms: number): string {
@@ -61,6 +74,7 @@ export function VideoExportStudioModal({
   onPlayPause,
   onStop,
   onCaptureAudioStream,
+  onExportAudioRangePcm,
 }: VideoExportStudioModalProps) {
   const metadata = useAppStore((s) => s.metadata);
   const measures = useAppStore((s) => s.measures);
@@ -69,7 +83,7 @@ export function VideoExportStudioModal({
   const status = useAppStore((s) => s.status);
 
   const [aspectRatio, setAspectRatio] = useState<ExportAspectRatio>('9:16');
-  const [exportFps, setExportFps] = useState<60 | 30>(60);
+  const [exportFps, setExportFps] = useState<90 | 60 | 30>(60);
   const [rangeMode, setRangeMode] = useState<ExportRangeMode>('full');
   const [customStartBar, setCustomStartBar] = useState(1);
   const [customEndBar, setCustomEndBar] = useState(8);
@@ -91,9 +105,12 @@ export function VideoExportStudioModal({
   const tabHostRef = useRef<HTMLDivElement | null>(null);
   const bgFileInputRef = useRef<HTMLInputElement | null>(null);
   const exportAnimRef = useRef<ExportAnimState>({ phase: 'idle', progress: 0 });
+  const renderFrameRef = useRef<((deltaSec: number) => void) | null>(null);
+  const renderTabRef = useRef<((songMs?: number) => void) | null>(null);
 
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
+  const [exportStatusText, setExportStatusText] = useState('Rendering clip...');
   const [exportError, setExportError] = useState<string | null>(null);
   const [lastDownloadUrl, setLastDownloadUrl] = useState<string | null>(null);
   const [lastDownloadName, setLastDownloadName] = useState<string>('');
@@ -198,42 +215,12 @@ export function VideoExportStudioModal({
       setExportError('3D studio canvas is not ready yet.');
       return;
     }
-    if (typeof MediaRecorder === 'undefined') {
-      setExportError('MediaRecorder is not supported in this browser.');
-      return;
-    }
 
     setExportError(null);
     setExportProgress(0);
     setIsExporting(true);
 
     const dims = EXPORT_DIMENSIONS[aspectRatio];
-    const compositor = document.createElement('canvas');
-    compositor.width = dims.width;
-    compositor.height = dims.height;
-    const ctx = compositor.getContext('2d');
-    if (!ctx) {
-      setIsExporting(false);
-      setExportError('Unable to initialize 2D compositor context.');
-      return;
-    }
-
-    const mimeType = pickSupportedMimeType();
-    const videoStream = compositor.captureStream(exportFps);
-    const audioCapture = onCaptureAudioStream();
-    if (!audioCapture) {
-      setExportError(
-        'Note: alphaTab audio output was not ready yet — exporting video only. Press Preview briefly first to wake the audio engine.',
-      );
-    }
-    const combinedTracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()];
-    if (audioCapture) {
-      combinedTracks.push(...audioCapture.stream.getAudioTracks());
-    }
-    const combinedStream = new MediaStream(combinedTracks);
-
-    // Pre-bake static background, blur, vignette, scrim, wrapped title, and badge ONCE
-    // so captureLoop executes only fast GPU-backed drawImage blits (<1ms/frame).
     const cachedLayers = createCachedExportLayers(dims.width, dims.height, {
       aspectRatio,
       backgroundPreset: bgPreset,
@@ -247,6 +234,162 @@ export function VideoExportStudioModal({
       artist: displayArtist,
       trackName: displayTrackName,
     });
+    const tabCanvas = tabHostRef.current?.querySelector('canvas') ?? null;
+
+    // Preferred path: TRUE OFFLINE DETERMINISTIC MP4 (WebCodecs GPU H.264 + AAC-LC + mp4-muxer)
+    // Does NOT play the song in real time — zero dropped frames at 30 / 60 / 90 FPS!
+    if (isWebCodecsMp4Supported() && renderFrameRef.current) {
+      let cancelled = false;
+      cancelExportRef.current = () => {
+        cancelled = true;
+      };
+
+      const prevActive = playbackRef.activeNotes;
+      const prevUpcoming = playbackRef.upcomingNotes;
+      const prevMeasure = playbackRef.currentMeasure;
+      const prevPlaying = playbackRef.isPlaying;
+
+      if (prevPlaying) {
+        onStop();
+      }
+
+      void (async () => {
+        try {
+          setExportStatusText('Synthesizing offline audio...');
+          let audioPcm: { samples: Float32Array; sampleRate: number; durationMs: number } | null =
+            null;
+          try {
+            audioPcm = await onExportAudioRangePcm(
+              resolvedRange.startMeasure,
+              resolvedRange.endMeasure,
+              {
+                sampleRate: 48000,
+                isCancelled: () => cancelled,
+                onProgress: (frac) => setExportProgress(Math.round(frac * 20)),
+              },
+            );
+          } catch (audioErr) {
+            setExportError(
+              audioErr instanceof Error
+                ? `Audio export fallback (${audioErr.message}) — continuing with video.`
+                : 'Audio synthesis unavailable — continuing with video.',
+            );
+          }
+
+          if (cancelled) return;
+
+          setExportStatusText(`Rendering MP4 @ ${exportFps} FPS...`);
+          const result = await renderOfflineMp4Video({
+            width: dims.width,
+            height: dims.height,
+            fps: exportFps,
+            aspectRatio,
+            title: displayTitle,
+            startMs: resolvedRange.startMs,
+            endMs: resolvedRange.endMs,
+            introMs: EXPORT_INTRO_MS,
+            outroMs: EXPORT_OUTRO_MS,
+            dynamicBgEnabled: bgPreset === 'dynamic',
+            trackNotes: playbackRef.trackNotes,
+            measures: playbackRef.measures,
+            measureDifficulty: playbackRef.measureDifficulty,
+            lookAheadMs: playbackRef.lookAheadMs,
+            webglCanvas,
+            tabCanvas,
+            layers: cachedLayers,
+            audioPcm,
+            exportAnimRef,
+            onBeforeSceneFrame: (
+              songTimeMs,
+              activeNotes,
+              upcomingNotes,
+              measureIndex,
+              isPlayingPhase,
+              elapsedSec,
+            ) => {
+              playbackRef.exportTimeMs = songTimeMs;
+              playbackRef.exportElapsedSec = elapsedSec;
+              playbackRef.activeNotes = activeNotes;
+              playbackRef.upcomingNotes = upcomingNotes;
+              playbackRef.currentMeasure = measureIndex;
+              playbackRef.isPlaying = isPlayingPhase;
+            },
+            renderSceneSync: (deltaSec) => {
+              renderFrameRef.current?.(deltaSec);
+            },
+            renderTabSync: (songTimeMs) => {
+              renderTabRef.current?.(songTimeMs);
+            },
+            onProgress: (prog) => {
+              const overall =
+                prog.phase === 'finalizing' ? 99 : 20 + Math.round(prog.percent * 0.79);
+              setExportProgress(overall);
+              setExportStatusText(
+                prog.phase === 'finalizing'
+                  ? 'Finalizing MP4...'
+                  : `Rendering frame ${prog.currentFrame}/${prog.totalFrames} (${exportFps} FPS)`,
+              );
+            },
+            isCancelled: () => cancelled,
+          });
+
+          const url = URL.createObjectURL(result.blob);
+          setLastDownloadUrl((prev) => {
+            if (prev) URL.revokeObjectURL(prev);
+            return url;
+          });
+          setLastDownloadName(result.fileName);
+          setExportProgress(100);
+
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = result.fileName;
+          a.click();
+        } catch (err) {
+          if (!cancelled) {
+            setExportError(err instanceof Error ? err.message : 'Offline MP4 export failed.');
+          }
+        } finally {
+          playbackRef.exportTimeMs = null;
+          playbackRef.exportElapsedSec = null;
+          playbackRef.activeNotes = prevActive;
+          playbackRef.upcomingNotes = prevUpcoming;
+          playbackRef.currentMeasure = prevMeasure;
+          playbackRef.isPlaying = false;
+          exportAnimRef.current = { phase: 'idle', progress: 0 };
+          cancelExportRef.current = null;
+          setIsExporting(false);
+        }
+      })();
+      return;
+    }
+
+    // Fallback for browsers without WebCodecs MP4 (uses cached fast MediaRecorder)
+    if (typeof MediaRecorder === 'undefined') {
+      setIsExporting(false);
+      setExportError('Neither WebCodecs MP4 nor MediaRecorder is supported in this browser.');
+      return;
+    }
+
+    setExportStatusText('Recording clip...');
+    const compositor = document.createElement('canvas');
+    compositor.width = dims.width;
+    compositor.height = dims.height;
+    const ctx = compositor.getContext('2d');
+    if (!ctx) {
+      setIsExporting(false);
+      setExportError('Unable to initialize 2D compositor context.');
+      return;
+    }
+
+    const mimeType = pickSupportedMimeType();
+    const videoStream = compositor.captureStream(Math.min(60, exportFps));
+    const audioCapture = onCaptureAudioStream();
+    const combinedTracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()];
+    if (audioCapture) {
+      combinedTracks.push(...audioCapture.stream.getAudioTracks());
+    }
+    const combinedStream = new MediaStream(combinedTracks);
     const dynRgb = { r: 0, g: 0, b: 0 };
     const dynTint = { r: 0, g: 0, b: 0, alpha: 0.42 };
 
@@ -355,7 +498,6 @@ export function VideoExportStudioModal({
     onSeekMeasure(resolvedRange.startMeasure);
     recorder.start(250);
 
-    const tabCanvas = tabHostRef.current?.querySelector('canvas') ?? null;
     const totalExportMs = EXPORT_INTRO_MS + totalMs + EXPORT_OUTRO_MS;
 
     const captureLoop = () => {
@@ -461,6 +603,7 @@ export function VideoExportStudioModal({
     exportFps,
     metadata,
     onCaptureAudioStream,
+    onExportAudioRangePcm,
     onPlayPause,
     onSeekMeasure,
     onStop,
@@ -550,6 +693,7 @@ export function VideoExportStudioModal({
                 instrumentModel={instrumentModel}
                 cameraZoom={cameraZoom}
                 exportAnimRef={exportAnimRef}
+                renderFrameRef={renderFrameRef}
                 onCanvasReady={handleCanvasReady}
               />
             </div>
@@ -593,6 +737,7 @@ export function VideoExportStudioModal({
                       stringCount={stringCount}
                       tuning={tuning}
                       transparent={tabStyle === 'minimal'}
+                      renderNowRef={renderTabRef}
                       className={isVertical ? 'h-[104px]' : 'h-[108px]'}
                     />
                   </div>
@@ -687,23 +832,26 @@ export function VideoExportStudioModal({
                 })}
               </div>
 
-              <div className="grid grid-cols-2 gap-1.5">
-                {([60, 30] as const).map((fps) => (
+              <div className="grid grid-cols-3 gap-1.5">
+                {([30, 60, 90] as const).map((fps) => (
                   <button
                     key={fps}
                     type="button"
                     disabled={isExporting}
                     onClick={() => setExportFps(fps)}
-                    className={`h-8 rounded-lg border font-mono text-xs font-medium disabled:opacity-45 ${
+                    className={`h-8 rounded-lg border font-mono text-[11px] font-medium disabled:opacity-45 ${
                       exportFps === fps
                         ? 'border-[#3b82f6]/60 bg-[#3b82f6]/18 text-white'
                         : 'border-white/8 bg-[#111215] text-neutral-400'
                     }`}
                   >
-                    {fps} FPS {fps === 60 ? '(Smooth)' : '(Light)'}
+                    {fps} FPS{fps === 60 ? ' ★' : ''}
                   </button>
                 ))}
               </div>
+              <p className="text-[10px] text-neutral-500">
+                Offline GPU H.264 + AAC MP4 · 60 FPS recommended for Reels / TikTok / Shorts
+              </p>
             </section>
 
             {/* Range Selector */}
@@ -1071,8 +1219,8 @@ export function VideoExportStudioModal({
             {isExporting && (
               <div className="space-y-1">
                 <div className="flex justify-between font-mono text-[11px] text-neutral-300">
-                  <span>Rendering clip...</span>
-                  <span>{exportProgress}%</span>
+                  <span className="truncate">{exportStatusText}</span>
+                  <span className="shrink-0">{exportProgress}%</span>
                 </div>
                 <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
                   <div

@@ -6,6 +6,9 @@ export interface HighFreqPlaybackState extends PlaybackStateSnapshot {
   lastSyncPerfMs: number;
   measureDifficulty: number[];
   dynamicBackgroundEnabled: boolean;
+  /** Non-null during offline frame-by-frame MP4 rendering for exact deterministic sync. */
+  exportTimeMs: number | null;
+  exportElapsedSec: number | null;
 }
 
 /**
@@ -32,6 +35,8 @@ export const playbackRef: HighFreqPlaybackState = {
   lastUpdatedAt: 0,
   measureDifficulty: [],
   dynamicBackgroundEnabled: true,
+  exportTimeMs: null,
+  exportElapsedSec: null,
 };
 
 /**
@@ -39,6 +44,9 @@ export const playbackRef: HighFreqPlaybackState = {
  * (ScrollingTabCanvas & 3D look-ahead) glide smoothly between alphaTab's ~15 Hz audio ticks.
  */
 export function getInterpolatedCurrentMs(nowPerfMs = performance.now()): number {
+  if (playbackRef.exportTimeMs !== null) {
+    return playbackRef.exportTimeMs;
+  }
   if (!playbackRef.isPlaying || playbackRef.lastSyncPerfMs <= 0) {
     return playbackRef.currentMs;
   }

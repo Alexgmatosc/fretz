@@ -368,6 +368,7 @@ export default function App() {
           onPlayPause={studio.handlePlayPause}
           onStop={studio.handleStop}
           onCaptureAudioStream={studio.handleCaptureAudioStream}
+          onExportAudioRangePcm={studio.handleExportAudioRangePcm}
         />
       )}
 

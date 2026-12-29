@@ -882,6 +882,107 @@ export class AlphaTabBridge {
     this.api.resetSoundFonts();
   }
 
+  /**
+   * Renders the selected measure range offline using alphaTab's official `exportAudio()` worker,
+   * returning interleaved stereo Float32 PCM ready for hardware AAC WebCodecs encoding.
+   * Respects the current track mute/solo/volume mix and transpose pitch.
+   */
+  public async exportAudioRangePcm(
+    startMeasure: number,
+    endMeasure: number,
+    tracksMix: ReadonlyArray<{ index: number; volume: number; isMuted: boolean; isSolo: boolean }>,
+    options?: {
+      sampleRate?: number;
+      onProgress?: (fraction: number) => void;
+      isCancelled?: () => boolean;
+    },
+  ): Promise<{ samples: Float32Array; sampleRate: number; durationMs: number }> {
+    const data = this.loadedData;
+    if (this.isDisposed || !data || data.measures.length === 0) {
+      throw new Error('No score is loaded for offline audio export.');
+    }
+
+    const sampleRate = options?.sampleRate ?? 48000;
+    const from = Math.max(0, Math.min(startMeasure, endMeasure));
+    const to = Math.min(data.measures.length - 1, Math.max(startMeasure, endMeasure));
+    const startInfo = data.measures[from]!;
+    const endInfo = data.measures[to]!;
+    const expectedMs = Math.max(100, endInfo.endMs - startInfo.startMs);
+
+    const range = new synth.PlaybackRange();
+    range.startTick = startInfo.startTick;
+    range.endTick = endInfo.endTick;
+
+    const anySolo = tracksMix.some((t) => t.isSolo);
+    const trackVolume = new Map<number, number>();
+    const trackTranspositionPitches = new Map<number, number>();
+    for (const track of tracksMix) {
+      const effectiveVol = anySolo
+        ? track.isSolo
+          ? Math.max(0, Math.min(3, track.volume))
+          : 0
+        : track.isMuted
+          ? 0
+          : Math.max(0, Math.min(3, track.volume));
+      trackVolume.set(track.index, effectiveVol);
+      if (this.currentTransposeSemitones !== 0) {
+        trackTranspositionPitches.set(track.index, this.currentTransposeSemitones);
+      }
+    }
+
+    const exporter = await this.api.exportAudio({
+      sampleRate,
+      masterVolume: 1.0,
+      metronomeVolume: 0,
+      playbackRange: range,
+      trackVolume,
+      trackTranspositionPitches,
+    });
+
+    const chunks: Float32Array[] = [];
+    let totalSamples = 0;
+
+    try {
+      while (!options?.isCancelled?.()) {
+        const chunk = await exporter.render(250);
+        if (!chunk || chunk.samples.length === 0) break;
+        const copy = new Float32Array(chunk.samples);
+        chunks.push(copy);
+        totalSamples += copy.length;
+        if (options?.onProgress) {
+          const frac = Math.min(
+            1,
+            Math.max(0, (chunk.currentTime - startInfo.startMs) / expectedMs),
+          );
+          options.onProgress(frac);
+        }
+        if (chunk.currentTick >= range.endTick && chunk.currentTime >= endInfo.endMs - 20) {
+          break;
+        }
+      }
+    } finally {
+      try {
+        exporter.destroy();
+      } catch {
+        // Ignore double-destroy
+      }
+    }
+
+    const merged = new Float32Array(totalSamples);
+    let offset = 0;
+    for (const c of chunks) {
+      merged.set(c, offset);
+      offset += c.length;
+    }
+
+    const frameCount = Math.floor(totalSamples / 2);
+    return {
+      samples: merged,
+      sampleRate,
+      durationMs: (frameCount / sampleRate) * 1000,
+    };
+  }
+
   public getLoadedScore(): LoadedScoreData | null {
     return this.loadedData;
   }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { MeasureInfo } from '../engine/types';
+import type { MeasureInfo, NoteEvent } from '../engine/types';
+import { sliceNotesAtTime } from './OfflineMp4Exporter';
 import {
   buildExportFileName,
   EXPORT_DIMENSIONS,
@@ -70,5 +71,45 @@ describe('VideoExportEngine', () => {
       buildExportFileName('Querer Querernos (Estudio)!', '9:16', 'video/webm;codecs=vp9,opus'),
     ).toBe('querer-querernos-estudio-9x16.webm');
     expect(buildExportFileName('', '16:9', 'video/mp4')).toBe('fretz-clip-16x9.mp4');
+  });
+
+  it('slices exact active and upcoming notes deterministically for offline MP4 frames', () => {
+    const mk = (id: string, startMs: number, durationMs: number): NoteEvent => ({
+      id,
+      trackIndex: 0,
+      measureIndex: 0,
+      stringIndex: 5,
+      fret: 5,
+      midiPitch: 45,
+      noteName: 'A2',
+      startMs,
+      durationMs,
+      finger: 1,
+      isMuted: false,
+      isSlide: false,
+      slideTargetFret: null,
+      isBend: false,
+      bendQuarterTones: 0,
+      bendCurve: [],
+      isHammerOn: false,
+      isPullOff: false,
+      hammerPullTargetFret: null,
+      isHammerPullDest: false,
+      isVibrato: false,
+      isPalmMute: false,
+      isHarmonic: false,
+      isLetRing: false,
+      isGhost: false,
+    });
+
+    const notes = [
+      mk('past', 0, 200),
+      mk('active', 400, 400),
+      mk('soon', 750, 200),
+      mk('far', 2000, 200),
+    ];
+    const snap = sliceNotesAtTime(notes, 500, 400);
+    expect(snap.activeNotes.map((n) => n.id)).toEqual(['active']);
+    expect(snap.upcomingNotes.map((n) => n.id)).toEqual(['soon']);
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, type MutableRefObject } from 'react';
 import type { MeasureInfo, NoteEvent } from '../../core/engine/types';
 import { getStringLabels } from '../../core/music/TuningHelper';
 import { getInterpolatedCurrentMs, playbackRef } from '../../store/playbackRef';
@@ -9,6 +9,8 @@ interface ScrollingTabCanvasProps {
   className?: string;
   /** Renders with a transparent backdrop (no box or rail background) for social video overlays. */
   transparent?: boolean;
+  /** Optional ref populated with a synchronous draw trigger for deterministic offline MP4 export. */
+  renderNowRef?: MutableRefObject<((songMs?: number) => void) | null>;
 }
 
 const PIXELS_PER_SECOND = 210;
@@ -72,6 +74,7 @@ export function ScrollingTabCanvas({
   tuning,
   className,
   transparent = false,
+  renderNowRef,
 }: ScrollingTabCanvasProps) {
   const count = Math.max(4, Math.min(8, stringCount));
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -112,27 +115,8 @@ export function ScrollingTabCanvas({
     let lastDrawnUpdatedAt = -1;
     const minFrameMs = transparent ? 1000 / 60 : 1000 / 45; // True 60 FPS for video export overlays; 45 FPS battery-saver in practice mode
 
-    const render = (now: number) => {
-      const currentMs = getInterpolatedCurrentMs(now);
-      const { trackNotes, measures, isPlaying, lastUpdatedAt } = playbackRef;
-
-      // Skip redundant redraws completely when paused and nothing changed
-      const stateChanged =
-        Math.abs(currentMs - lastDrawnCurrentMs) > 0.25 ||
-        isPlaying !== lastDrawnPlaying ||
-        trackNotes.length !== lastDrawnTrackLen ||
-        lastUpdatedAt !== lastDrawnUpdatedAt;
-
-      if (!stateChanged || (isPlaying && now - lastDrawMs < minFrameMs)) {
-        rafId = window.requestAnimationFrame(render);
-        return;
-      }
-
-      lastDrawMs = now;
-      lastDrawnCurrentMs = currentMs;
-      lastDrawnPlaying = isPlaying;
-      lastDrawnTrackLen = trackNotes.length;
-      lastDrawnUpdatedAt = lastUpdatedAt;
+    const drawFrame = (currentMs: number, isPlaying: boolean) => {
+      const { trackNotes, measures } = playbackRef;
 
       const playheadX = Math.max(LEFT_RAIL_WIDTH + 64, width * PLAYHEAD_RATIO);
       const topPad = 26;
@@ -432,17 +416,49 @@ export function ScrollingTabCanvas({
         const y = topPad + s * stringSpacing;
         ctx.fillText(stringLabels[s] ?? '', LEFT_RAIL_WIDTH * 0.5, y);
       }
+    };
+
+    const render = (now: number) => {
+      const currentMs = getInterpolatedCurrentMs(now);
+      const { trackNotes, isPlaying, lastUpdatedAt } = playbackRef;
+
+      // Skip redundant redraws completely when paused (or during deterministic offline export)
+      if (playbackRef.exportTimeMs === null) {
+        const stateChanged =
+          Math.abs(currentMs - lastDrawnCurrentMs) > 0.25 ||
+          isPlaying !== lastDrawnPlaying ||
+          trackNotes.length !== lastDrawnTrackLen ||
+          lastUpdatedAt !== lastDrawnUpdatedAt;
+
+        if (stateChanged && (!isPlaying || now - lastDrawMs >= minFrameMs)) {
+          lastDrawMs = now;
+          lastDrawnCurrentMs = currentMs;
+          lastDrawnPlaying = isPlaying;
+          lastDrawnTrackLen = trackNotes.length;
+          lastDrawnUpdatedAt = lastUpdatedAt;
+          drawFrame(currentMs, isPlaying);
+        }
+      }
 
       rafId = window.requestAnimationFrame(render);
     };
 
+    if (renderNowRef) {
+      renderNowRef.current = (songMs?: number) => {
+        drawFrame(songMs ?? getInterpolatedCurrentMs(), true);
+      };
+    }
+
     rafId = window.requestAnimationFrame(render);
 
     return () => {
+      if (renderNowRef) {
+        renderNowRef.current = null;
+      }
       window.cancelAnimationFrame(rafId);
       observer.disconnect();
     };
-  }, [count, stringLabels, transparent]);
+  }, [count, stringLabels, transparent, renderNowRef]);
 
   return (
     <div

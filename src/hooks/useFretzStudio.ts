@@ -864,6 +864,29 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     return bridgeRef.current?.captureAudioStream() ?? null;
   }, []);
 
+  const handleExportAudioRangePcm = useCallback(
+    async (
+      startMeasure: number,
+      endMeasure: number,
+      options?: {
+        sampleRate?: number;
+        onProgress?: (fraction: number) => void;
+        isCancelled?: () => boolean;
+      },
+    ) => {
+      const bridge = bridgeRef.current;
+      if (!bridge) throw new Error('Audio bridge is not initialized.');
+      const mix = useAppStore.getState().tracks.map((t) => ({
+        index: t.index,
+        volume: t.volume,
+        isMuted: t.isMuted,
+        isSolo: t.isSolo,
+      }));
+      return bridge.exportAudioRangePcm(startMeasure, endMeasure, mix, options);
+    },
+    [],
+  );
+
   const dismissError = useCallback(() => {
     useAppStore.getState().setError(null);
   }, []);
@@ -964,6 +987,7 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     handleToggleFallbackSynth,
     handleStop,
     handleCaptureAudioStream,
+    handleExportAudioRangePcm,
     dismissError,
     openLibraryDrawer,
   };
