@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 
-export type InstrumentModelId = 'strat-red-glb' | 'ltd-te200' | 'jazz-bass-glb' | 'fender-pbass';
+export type InstrumentModelId =
+  'strat-red-glb' | 'acoustic-guitar-glb' | 'ltd-te200' | 'jazz-bass-glb' | 'fender-pbass';
 export type CameraPresetId = 'focus' | 'pov' | 'instrument' | 'topdown';
 
 export interface InstrumentPreset {
@@ -66,6 +67,36 @@ export const INSTRUMENT_PRESETS: Record<InstrumentModelId, InstrumentPreset> = {
     ambientTint: '#ef4444',
     isBassModel: false,
   },
+  'acoustic-guitar-glb': {
+    id: 'acoustic-guitar-glb',
+    label: 'Acoustic Dreadnought Spruce (3D GLB)',
+    shortLabel: 'Acoustic 3D',
+    isGlbModel: true,
+    glbStringCount: 6,
+    bodyStyle: 'tele-hh',
+    sunburstCenter: '#d9a462',
+    sunburstMid: '#7c3f1c',
+    sunburstEdge: '#2b1308',
+    pickguardColor: '#3b150c',
+    pickguardBevelColor: '#e2e8f0',
+    fretboardBase: '#2d180e',
+    fretboardGrain: '#1a0c06',
+    neckBackColor: '#6b341a',
+    headstockColor: '#5c2a16',
+    headstockSunburst: false,
+    headstockStyle: 'ltd-inline',
+    tunerColor: '#e5c98b',
+    tunerButtonColor: '#f3e3b8',
+    inlayOffsetZ: 0,
+    inlayColor: '#f5efe0',
+    nutColor: '#f5efe0',
+    woundStringColor: '#d9a462',
+    plainStringColor: '#f3e3c2',
+    fretWireColor: '#e5e7eb',
+    backdropColor: '#120e0b',
+    ambientTint: '#f59e0b',
+    isBassModel: false,
+  },
   'ltd-te200': {
     id: 'ltd-te200',
     label: 'ESP LTD TE-200 Tobacco Sunburst',
@@ -96,14 +127,14 @@ export const INSTRUMENT_PRESETS: Record<InstrumentModelId, InstrumentPreset> = {
   },
   'jazz-bass-glb': {
     id: 'jazz-bass-glb',
-    label: 'Jazz Bass Midnight Blue (3D GLB)',
+    label: 'Jazz Bass Sunburst (3D GLB)',
     shortLabel: 'Jazz Bass 3D',
     isGlbModel: true,
     glbStringCount: 4,
     bodyStyle: 'pbass',
-    sunburstCenter: '#1d4ed8',
-    sunburstMid: '#1e3a8a',
-    sunburstEdge: '#0f172a',
+    sunburstCenter: '#f09c1e',
+    sunburstMid: '#8f1d14',
+    sunburstEdge: '#0d0908',
     pickguardColor: '#5c1c14',
     pickguardBevelColor: '#f1f5f9',
     fretboardBase: '#3b2316',
