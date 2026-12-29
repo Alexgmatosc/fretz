@@ -37,7 +37,10 @@ export class AlphaTabBridge implements IScoreEngine {
   private isInternalMidiReload = false;
   private notesOverrideByTrack: Record<number, NoteEvent[] | null> = {};
   private scoreNoteById = new Map<string, model.Note>();
-  private mutatedScoreNotes = new Map<model.Note, { fret: number; octave: number }>();
+  private mutatedScoreNotes = new Map<
+    model.Note,
+    { fret: number; octave: number; playbackVelocity: number | null }
+  >();
   private pendingMidiReloadUnsub: (() => void) | null = null;
   private currentTransposeSemitones = 0;
   private selectedTrackIndex = 0;
@@ -399,19 +402,38 @@ export class AlphaTabBridge implements IScoreEngine {
     }
   }
 
+  private snapshotAlphaNote(note: model.Note): void {
+    if (!this.mutatedScoreNotes.has(note)) {
+      this.mutatedScoreNotes.set(note, {
+        fret: note.fret,
+        octave: note.octave,
+        playbackVelocity: note.playbackVelocity,
+      });
+    }
+  }
+
   private applyPitchDeltaToAlphaNote(note: model.Note, pitchDelta: number): void {
     let cursor: model.Note | null = note;
     const visited = new Set<model.Note>();
     while (cursor && !visited.has(cursor)) {
       visited.add(cursor);
-      if (!this.mutatedScoreNotes.has(cursor)) {
-        this.mutatedScoreNotes.set(cursor, { fret: cursor.fret, octave: cursor.octave });
-      }
+      this.snapshotAlphaNote(cursor);
       if (cursor.isStringed) {
         cursor.fret += pitchDelta;
       } else if (cursor.isPiano) {
         cursor.octave += Math.round(pitchDelta / 12);
       }
+      cursor = cursor.tieDestination;
+    }
+  }
+
+  private silenceAlphaNote(note: model.Note): void {
+    let cursor: model.Note | null = note;
+    const visited = new Set<model.Note>();
+    while (cursor && !visited.has(cursor)) {
+      visited.add(cursor);
+      this.snapshotAlphaNote(cursor);
+      cursor.playbackVelocity = 0;
       cursor = cursor.tieDestination;
     }
   }
@@ -472,16 +494,20 @@ export class AlphaTabBridge implements IScoreEngine {
   ): void {
     this.notesOverrideByTrack[trackIndex] = notes;
 
-    // 1. Restore any previously octave-shifted alphaTab notes back to their original score pitch
+    // 1. Restore any previously mutated alphaTab notes (pitch & velocity) back to original score state
     let needsMidiReload = this.mutatedScoreNotes.size > 0;
     for (const [alphaNote, orig] of this.mutatedScoreNotes.entries()) {
       alphaNote.fret = orig.fret;
       alphaNote.octave = orig.octave;
+      alphaNote.playbackVelocity = orig.playbackVelocity;
     }
     this.mutatedScoreNotes.clear();
 
-    // 2. Apply any EXTRA per-note pitch shifts beyond `baseTransposeSemitones` (e.g. +12 st octave
-    //    fallback when a note is out of range of the target tuning) so audio matches the fretboard.
+    // 2. Sync alphaTab MIDI audio 1:1 with the remapped fretboard:
+    //    - Apply extra per-note pitch shifts beyond `baseTransposeSemitones` (e.g. ±12 st octave
+    //      shifts or natural chord inversions chosen by TuningRemapper).
+    //    - Silence any redundant octave-duplicate notes that `findNaturalChordVoicing()` omitted
+    //      so you never hear phantom notes that aren't shown on the remapped tab.
     if (notes && this.loadedData) {
       const originalNotes = this.loadedData.notesByTrack[trackIndex] ?? [];
       const originalPitchById = new Map<string, number>();
@@ -489,8 +515,10 @@ export class AlphaTabBridge implements IScoreEngine {
         originalPitchById.set(orig.id, orig.midiPitch);
       }
 
+      const remappedIds = new Set<string>();
       const shiftedAlphaNotes = new Set<model.Note>();
       for (const remapped of notes) {
+        remappedIds.add(remapped.id);
         const origPitch = originalPitchById.get(remapped.id);
         if (origPitch === undefined) continue;
         const expectedPitch = origPitch + baseTransposeSemitones;
@@ -501,6 +529,15 @@ export class AlphaTabBridge implements IScoreEngine {
         if (alphaNote && !shiftedAlphaNotes.has(alphaNote)) {
           shiftedAlphaNotes.add(alphaNote);
           this.applyPitchDeltaToAlphaNote(alphaNote, extraDelta);
+          needsMidiReload = true;
+        }
+      }
+
+      for (const orig of originalNotes) {
+        if (orig.isMuted || remappedIds.has(orig.id)) continue;
+        const alphaNote = this.scoreNoteById.get(orig.id);
+        if (alphaNote) {
+          this.silenceAlphaNote(alphaNote);
           needsMidiReload = true;
         }
       }
