@@ -56,6 +56,7 @@ export function MixerDrawer({
   const audioEngineActive = useAppStore((s) => s.audioEngineActive);
   const audioEngineStatus = useAppStore((s) => s.audioEngineStatus);
   const audioEngineFallbackReason = useAppStore((s) => s.audioEngineFallbackReason);
+  const wasmInsertAttached = useAppStore((s) => s.wasmInsertAttached);
   const dspProfileOverride = useAppStore((s) => s.dspProfileOverride);
   const detectedDspProfile = useAppStore((s) => s.detectedDspProfile);
   const activeDspProfile = useAppStore((s) => s.activeDspProfile);
@@ -148,7 +149,9 @@ export function MixerDrawer({
                   }`}
                 />
                 {isWasmActive
-                  ? 'WASM Active'
+                  ? wasmInsertAttached
+                    ? 'WASM Active (Insert)'
+                    : 'WASM Standby'
                   : audioEngineStatus === 'initializing'
                     ? 'Initializing'
                     : audioEngineStatus === 'fallback'

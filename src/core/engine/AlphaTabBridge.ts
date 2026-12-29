@@ -720,11 +720,13 @@ export class AlphaTabBridge implements IScoreEngine {
         | {
             context?: AudioContext | null;
             destination?: AudioNode | null;
+            shareContext?: () => void;
           }
         | undefined;
       const ctx = output?.context;
       if (!output || !ctx) return null;
 
+      output.shareContext?.();
       const previousDest = output.destination ?? null;
       node.connect(previousDest ?? ctx.destination);
       output.destination = node;

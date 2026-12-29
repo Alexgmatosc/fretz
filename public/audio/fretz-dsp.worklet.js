@@ -530,10 +530,10 @@ class FretzDspWorkletProcessor extends AudioWorkletProcessor {
         else if (s < -0.98) s = -0.98 + (s + 0.98) / (1 + Math.abs(s + 0.98) * 8);
 
         if (hasInput) {
-          // Preserve original stereo image from alphaTab while layering processed DSP tone
+          // Preserve original stereo image from alphaTab while applying audible WASM DSP cab/EQ/comp
           const inL = input[0][i] || 0;
           const inR = (input[1] ? input[1][i] : inL) || 0;
-          const wet = 0.55;
+          const wet = 0.78;
           const dry = 1 - wet;
           outL[i] = inL * dry + s * wet;
           if (outR !== outL) {

@@ -31,6 +31,7 @@ interface AppState {
   audioEngineActive: AudioEngineMode;
   audioEngineStatus: AudioEngineStatus;
   audioEngineFallbackReason: string | null;
+  wasmInsertAttached: boolean;
   dspProfileOverride: DspProfileOverride;
   detectedDspProfile: DspProfileId;
   activeDspProfile: DspProfileId;
@@ -73,6 +74,7 @@ interface AppState {
   addLayeredSoundFont: (label: string) => void;
   clearLayeredSoundFonts: () => void;
   setAudioEngineSnapshot: (snapshot: AudioEngineSnapshot) => void;
+  setWasmInsertAttached: (attached: boolean) => void;
   setDspProfileOverride: (override: DspProfileOverride) => void;
   setScoreLoaded: (
     metadata: ScoreMetadata,
@@ -131,6 +133,7 @@ export const useAppStore = create<AppState>((set) => ({
   audioEngineActive: 'native-fallback',
   audioEngineStatus: 'initializing',
   audioEngineFallbackReason: null,
+  wasmInsertAttached: false,
   dspProfileOverride: 'auto',
   detectedDspProfile: 'clean-guitar',
   activeDspProfile: 'clean-guitar',
@@ -203,6 +206,7 @@ export const useAppStore = create<AppState>((set) => ({
       activeDspProfile: snapshot.activeProfile,
       audioTelemetry: snapshot.telemetry,
     }),
+  setWasmInsertAttached: (wasmInsertAttached) => set({ wasmInsertAttached }),
   setDspProfileOverride: (dspProfileOverride) => set({ dspProfileOverride }),
   setScoreLoaded: (metadata, measures, tracks, noteCountByTrack) =>
     set({

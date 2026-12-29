@@ -127,15 +127,27 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
       }
       mgr.setEnabled(true);
       mgr.setMasterVolume(1);
+      useAppStore.getState().setWasmInsertAttached(Boolean(attachedInsertNodeRef.current));
     } else {
       if (detachInsertRef.current) {
         detachInsertRef.current();
         detachInsertRef.current = null;
         attachedInsertNodeRef.current = null;
       }
+      useAppStore.getState().setWasmInsertAttached(false);
       if (!fallbackSynthEnabledRef.current) {
         mgr.setEnabled(false);
       }
+    }
+  }, []);
+
+  const ensureInsertContext = useCallback(() => {
+    const bridge = bridgeRef.current;
+    const mgr = audioEngineRef.current;
+    if (!bridge || !mgr || mgr.isInsertMode()) return;
+    const outCtx = bridge.getOutputAudioContext();
+    if (outCtx) {
+      void mgr.setInsertContext(outCtx);
     }
   }, []);
 
@@ -252,7 +264,10 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
           wakeFrameScheduler(750);
           useAppStore.getState().setStatus(isPlaying ? 'playing' : 'paused');
           audioSyncRef.current?.syncToSongMs(playbackRef.currentMs, isPlaying, true);
-          if (!isPlaying) {
+          if (isPlaying) {
+            ensureInsertContext();
+            syncAudioRouting();
+          } else {
             fallbackSynthRef.current?.syncActiveNotes([], false);
           }
         },
@@ -319,7 +334,7 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
       bridge.dispose();
       bridgeRef.current = null;
     };
-  }, [alphaTabHostRef, isMobile, syncAudioRouting]);
+  }, [alphaTabHostRef, ensureInsertContext, isMobile, syncAudioRouting]);
 
   // Centralized studio keyboard shortcuts (extracted into dedicated hook)
   useStudioKeyboardShortcuts({
@@ -895,7 +910,15 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
       bridgeRef.current?.setMasterVolume(0);
     }
     bridgeRef.current?.playPause();
-  }, [audioSyncState.enabled, fallbackSynthEnabled, isMobile, syncAudioRouting]);
+    ensureInsertContext();
+    syncAudioRouting();
+  }, [
+    audioSyncState.enabled,
+    ensureInsertContext,
+    fallbackSynthEnabled,
+    isMobile,
+    syncAudioRouting,
+  ]);
 
   const handleToggleFallbackSynth = useCallback(
     (enabled: boolean) => {
