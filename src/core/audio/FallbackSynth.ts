@@ -1,3 +1,4 @@
+import type { IAudioSynthEngine } from '../engine/contracts';
 import type { NoteEvent } from '../engine/types';
 
 function midiToFrequency(midiPitch: number): number {
@@ -9,7 +10,7 @@ function midiToFrequency(midiPitch: number): number {
  * Used as an automatic/selectable fallback on mobile browsers (especially iOS Safari/WebKit)
  * if alphaTab's SoundFont bank fails to load, is blocked, or stays silent.
  */
-export class FallbackSynth {
+export class FallbackSynth implements IAudioSynthEngine {
   private ctx: AudioContext | null = null;
   private compressor: DynamicsCompressorNode | null = null;
   private masterGain: GainNode | null = null;
