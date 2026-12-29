@@ -37,6 +37,13 @@ interface AppState {
   effectiveTuning: number[] | null;
   effectiveStringCount: number | null;
   octaveShiftedCount: number;
+  revoicedChordCount: number;
+  barreChordCount: number;
+  openVoicingRatio: number;
+  capoEnabled: boolean;
+  capoAuto: boolean;
+  capoFret: number;
+  suggestedCapoFret: number;
   loopStartMeasure: number | null;
   loopEndMeasure: number | null;
   lastLoopRange: { start: number; end: number } | null;
@@ -80,6 +87,13 @@ interface AppState {
     effectiveTuning: number[] | null;
     effectiveStringCount: number | null;
     octaveShiftedCount: number;
+    revoicedChordCount?: number;
+    barreChordCount?: number;
+    openVoicingRatio?: number;
+    capoEnabled?: boolean;
+    capoAuto?: boolean;
+    capoFret?: number;
+    suggestedCapoFret?: number;
   }) => void;
   setLoopRange: (startMeasure: number | null, endMeasure: number | null) => void;
   updateSpeedTrainer: (patch: Partial<SpeedTrainerConfig>) => void;
@@ -126,6 +140,13 @@ export const useAppStore = create<AppState>((set) => ({
   effectiveTuning: null,
   effectiveStringCount: null,
   octaveShiftedCount: 0,
+  revoicedChordCount: 0,
+  barreChordCount: 0,
+  openVoicingRatio: 0,
+  capoEnabled: false,
+  capoAuto: true,
+  capoFret: 0,
+  suggestedCapoFret: 0,
   loopStartMeasure: null,
   loopEndMeasure: null,
   lastLoopRange: null,
@@ -177,6 +198,13 @@ export const useAppStore = create<AppState>((set) => ({
       effectiveTuning: null,
       effectiveStringCount: null,
       octaveShiftedCount: 0,
+      revoicedChordCount: 0,
+      barreChordCount: 0,
+      openVoicingRatio: 0,
+      capoEnabled: false,
+      capoAuto: true,
+      capoFret: 0,
+      suggestedCapoFret: 0,
       speedTrainer: { ...DEFAULT_SPEED_TRAINER },
       errorMessage: null,
       status: 'ready',

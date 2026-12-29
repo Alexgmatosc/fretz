@@ -37,6 +37,8 @@ interface MobileStudioShellProps {
   onCountInToggle: (enabled: boolean) => void;
   onSeekMeasure: (measureIndex: number) => void;
   onSetLoopRange: (startMeasure: number | null, endMeasure: number | null) => void;
+  tuningBadgeText?: string | null;
+  onOpenTuning?: () => void;
   onOpenLibrary: () => void;
 }
 
@@ -67,6 +69,8 @@ export function MobileStudioShell({
   onCountInToggle,
   onSeekMeasure,
   onSetLoopRange,
+  tuningBadgeText,
+  onOpenTuning,
   onOpenLibrary,
 }: MobileStudioShellProps) {
   const [sheet, setSheet] = useState<MobileSheet>('none');
@@ -93,6 +97,8 @@ export function MobileStudioShell({
         title={metadata?.title ?? null}
         effectiveBpm={effectiveBpm}
         selectedTrackName={selectedTrackName}
+        tuningBadgeText={tuningBadgeText}
+        onOpenTuning={onOpenTuning}
         onOpenLibrary={onOpenLibrary}
         onLoadDemo={onLoadDemo}
         onOpenFile={onOpenFile}

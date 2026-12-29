@@ -199,16 +199,76 @@ export function computeTuningPitchShift(
   return Math.max(-12, Math.min(12, Math.round(median)));
 }
 
+export interface RemapOptions {
+  capoFret?: number;
+  /** Internal flag used by suggestOptimalCapo to avoid recursive capo evaluation. */
+  skipCapoSuggestion?: boolean;
+}
+
 export interface RemapResult {
   notes: NoteEvent[];
   octaveShiftedCount: number;
+  revoicedChordCount: number;
+  barreChordCount: number;
+  openVoicingRatio: number;
+  capoFret: number;
+  suggestedCapoFret: number;
   targetTuning: number[];
   targetStringCount: number;
 }
 
 const MAX_PLAYABLE_FRET = 22;
+const MAX_CAPO_FRET = 9;
 const CHORD_CLUSTER_MS = 28;
 const IMPOSSIBLE_SPAN_PENALTY = 35;
+const INVALID_BARRE_PENALTY = 55;
+
+/**
+ * Validates that a chord voicing can physically be played with 4 fingers + optional barre.
+ * - Up to 4 fretted notes (fret > 0) always fit within 4 fingers.
+ * - 5+ fretted notes require a real barre at `minFret`:
+ *   1. No string higher-pitched (`stringIndex < lowestBarreStringIndex`) may be open (`fret === 0`).
+ *   2. `(notes with fret > minFret) + 1 <= 4` (index barres `minFret`, at most 3 remaining fingers).
+ */
+export function isValidFourFingerVoicing(
+  assignments: ReadonlyArray<{ stringIndex: number; fret: number }>,
+): { valid: boolean; isBarre: boolean } {
+  let frettedCount = 0;
+  let minFret = Infinity;
+  let lowestBarreStringIndex = -1;
+
+  for (const a of assignments) {
+    if (a.fret > 0) {
+      frettedCount += 1;
+      if (a.fret < minFret) {
+        minFret = a.fret;
+        lowestBarreStringIndex = a.stringIndex;
+      } else if (a.fret === minFret && a.stringIndex > lowestBarreStringIndex) {
+        lowestBarreStringIndex = a.stringIndex;
+      }
+    }
+  }
+
+  if (frettedCount <= 4) {
+    return { valid: true, isBarre: false };
+  }
+
+  // Barre finger lies across strings 0..lowestBarreStringIndex at minFret
+  for (const a of assignments) {
+    if (a.fret === 0 && a.stringIndex < lowestBarreStringIndex) {
+      return { valid: false, isBarre: true };
+    }
+  }
+
+  let higherFretCount = 0;
+  for (const a of assignments) {
+    if (a.fret > minFret) {
+      higherFretCount += 1;
+    }
+  }
+
+  return { valid: higherFretCount + 1 <= 4, isBarre: true };
+}
 
 /**
  * Biomechanical comfortable fretted span (ignoring open strings, fret === 0).
@@ -266,6 +326,7 @@ function enumeratePlacementsForNote(
   pitchShiftSemitones: number,
   minMidi: number,
   maxMidi: number,
+  maxRelativeFret: number,
   anchorFret: number,
   requiredLegatoString: number | undefined,
   extraOctaveShifts: readonly number[],
@@ -291,7 +352,7 @@ function enumeratePlacementsForNote(
     const octaveDelta = Math.abs(Math.round((pitch - desiredPitch) / 12));
     for (let s = 0; s < targetStringCount; s++) {
       const fret = pitch - targetTuning[s]!;
-      if (fret < 0 || fret > MAX_PLAYABLE_FRET) continue;
+      if (fret < 0 || fret > maxRelativeFret) continue;
 
       let baseCost = 0;
       // Keep original octave whenever biomechanically feasible
@@ -323,6 +384,8 @@ function evaluateChordSpan(
   frettedSpan: number;
   maxAllowedSpan: number;
   spanPenalty: number;
+  isBarre: boolean;
+  fourFingerValid: boolean;
 } {
   let minFret = Infinity;
   let maxFret = -Infinity;
@@ -332,20 +395,37 @@ function evaluateChordSpan(
       if (a.fret > maxFret) maxFret = a.fret;
     }
   }
+  const { valid: fourFingerValid, isBarre } = isValidFourFingerVoicing(assignments);
+  const fingerPenalty = fourFingerValid ? 0 : INVALID_BARRE_PENALTY;
+
   if (minFret === Infinity) {
-    return { frettedSpan: 0, maxAllowedSpan: isBass ? 3 : 4, spanPenalty: 0 };
+    return {
+      frettedSpan: 0,
+      maxAllowedSpan: isBass ? 3 : 4,
+      spanPenalty: fingerPenalty,
+      isBarre,
+      fourFingerValid,
+    };
   }
   const frettedSpan = maxFret - minFret;
   const maxAllowedSpan = getMaxComfortableSpan(minFret, isBass);
   if (frettedSpan <= maxAllowedSpan) {
     // Mild ergonomic preference for tighter shapes
-    return { frettedSpan, maxAllowedSpan, spanPenalty: frettedSpan * 0.7 };
+    return {
+      frettedSpan,
+      maxAllowedSpan,
+      spanPenalty: frettedSpan * 0.7 + fingerPenalty,
+      isBarre,
+      fourFingerValid,
+    };
   }
   // Steep penalty for physically impossible stretches
   return {
     frettedSpan,
     maxAllowedSpan,
-    spanPenalty: IMPOSSIBLE_SPAN_PENALTY + (frettedSpan - maxAllowedSpan) * 12,
+    spanPenalty: IMPOSSIBLE_SPAN_PENALTY + (frettedSpan - maxAllowedSpan) * 12 + fingerPenalty,
+    isBarre,
+    fourFingerValid,
   };
 }
 
@@ -359,6 +439,7 @@ function solveChordCluster(
   pitchShiftSemitones: number,
   minMidi: number,
   maxMidi: number,
+  maxRelativeFret: number,
   anchorFret: number,
   legatoTargetStringByOrigString: Map<number, number>,
   extraOctaveShifts: readonly number[],
@@ -372,6 +453,7 @@ function solveChordCluster(
       pitchShiftSemitones,
       minMidi,
       maxMidi,
+      maxRelativeFret,
       anchorFret,
       req,
       extraOctaveShifts,
@@ -445,18 +527,19 @@ function findNaturalChordVoicing(
   pitchedNotes: NoteEvent[],
   targetTuning: number[],
   pitchShiftSemitones: number,
+  maxRelativeFret: number,
   anchorFret: number,
   isBass: boolean,
 ): PlacementCandidate[] | null {
   if (pitchedNotes.length < 2) return null;
 
   const targetStringCount = targetTuning.length;
-  const maxSpan = isBass ? 3 : 3;
+  const maxSpan = 3;
   const desiredPitches = pitchedNotes.map((n) => n.midiPitch + pitchShiftSemitones);
   const rootPc = ((desiredPitches[0]! % 12) + 12) % 12;
   const targetPcs = new Set(desiredPitches.map((p) => ((p % 12) + 12) % 12));
   const maxTargetNotes = Math.min(pitchedNotes.length, targetStringCount);
-  const maxWindowStart = isBass ? 9 : 12;
+  const maxWindowStart = Math.min(isBass ? 9 : 12, Math.max(0, maxRelativeFret - maxSpan));
 
   let bestVoicing: PlacementCandidate[] | null = null;
   let bestScore = Infinity;
@@ -483,7 +566,7 @@ function findNaturalChordVoicing(
       }
 
       const startF = Math.max(1, windowStart);
-      for (let f = startF; f <= windowMax && f <= MAX_PLAYABLE_FRET; f++) {
+      for (let f = startF; f <= windowMax && f <= maxRelativeFret; f++) {
         const pitch = openMidi + f;
         const pc = ((pitch % 12) + 12) % 12;
         if (targetPcs.has(pc)) {
@@ -551,6 +634,8 @@ function findNaturalChordVoicing(
       const maxFret = fretted.length > 0 ? Math.max(...fretted) : 0;
       const span = maxFret - minFret;
       if (span > (minFret >= 7 ? 4 : 3)) continue;
+      // Enforce physically valid 4-finger / real barre geometry
+      if (!isValidFourFingerVoicing(picked).valid) continue;
 
       // Reject chords with huge internal string-skipping gaps
       const strIndices = picked.map((p) => p.stringIndex).sort((a, b) => a - b);
@@ -579,34 +664,58 @@ function findNaturalChordVoicing(
   return bestVoicing;
 }
 
-/**
- * Mathematically remaps a track's `NoteEvent[]` onto `targetTuningInput` with an optional
- * `pitchShiftSemitones` offset (-12..+12):
- * - Target pitch for each note is `note.midiPitch + pitchShiftSemitones`.
- * - Solves simultaneous chord clusters jointly with a biomechanical hand-span constraint
- *   (4–5 frets guitar, 3–4 frets bass) using bounded backtracking.
- * - If a note is out of range OR the resulting chord/shape would be physically impossible
- *   to fret, automatically searches uniform chord octave shifts (+12/-12) and per-note
- *   viable octaves to pick the most ergonomic playable voicing.
- * - Keeps slide/hammer-on/pull-off chains coherent on the same string.
- */
-export function remapNotesToTuning(
+interface InternalRemapStats {
+  result: RemapResult;
+  openStringCount: number;
+  openPosClusterCount: number;
+  totalSpanCost: number;
+  highFretCount: number;
+}
+
+function runRemapInternal(
   notes: NoteEvent[],
   targetTuningInput: number[],
-  pitchShiftSemitones = 0,
-): RemapResult {
+  pitchShiftSemitones: number,
+  capoFretInput: number,
+): InternalRemapStats {
   const targetTuning = getNormalizedTuning(targetTuningInput, targetTuningInput.length || 6);
   const targetStringCount = targetTuning.length;
-  const minMidi = Math.min(...targetTuning);
-  const maxMidi = Math.max(...targetTuning) + MAX_PLAYABLE_FRET;
   const isBass = targetStringCount <= 5 && Math.max(...targetTuning) <= 48;
+  const capoFret = isBass ? 0 : Math.max(0, Math.min(MAX_CAPO_FRET, Math.round(capoFretInput)));
+  const capoTuning = capoFret > 0 ? targetTuning.map((m) => m + capoFret) : targetTuning;
+  const maxRelativeFret = MAX_PLAYABLE_FRET - capoFret;
+  const minMidi = Math.min(...capoTuning);
+  const maxMidi = Math.max(...capoTuning) + maxRelativeFret;
 
   if (notes.length === 0) {
-    return { notes: [], octaveShiftedCount: 0, targetTuning, targetStringCount };
+    return {
+      result: {
+        notes: [],
+        octaveShiftedCount: 0,
+        revoicedChordCount: 0,
+        barreChordCount: 0,
+        openVoicingRatio: 0,
+        capoFret,
+        suggestedCapoFret: 0,
+        targetTuning,
+        targetStringCount,
+      },
+      openStringCount: 0,
+      openPosClusterCount: 0,
+      totalSpanCost: 0,
+      highFretCount: 0,
+    };
   }
 
   const remapped: NoteEvent[] = [];
   let octaveShiftedCount = 0;
+  let revoicedChordCount = 0;
+  let barreChordCount = 0;
+  let openStringCount = 0;
+  let pitchedNoteTotal = 0;
+  let openPosClusterCount = 0;
+  let totalSpanCost = 0;
+  let highFretCount = 0;
   let anchorFret = 3;
   // Track remapped target string for active slide/H/P chains so destinations stay on the same string
   const legatoTargetStringByOrigString = new Map<number, number>();
@@ -636,10 +745,11 @@ export function remapNotesToTuning(
       // Pass 1: Solve keeping original octave (only range-clamping notes below minMidi / above maxMidi)
       let best = solveChordCluster(
         pitchedNotes,
-        targetTuning,
+        capoTuning,
         pitchShiftSemitones,
         minMidi,
         maxMidi,
+        maxRelativeFret,
         anchorFret,
         legatoTargetStringByOrigString,
         [],
@@ -650,17 +760,21 @@ export function remapNotesToTuning(
       // OR any note had to be range-shifted (risking awkward partial inversions like Drop D -> E Std),
       // evaluate uniform chord octave shifts (+12 / -12) and per-note viable octave searches.
       const hasRangeShift = best?.assignments.some((a) => a.shifted) ?? false;
-      const isTooWide = !best || best.frettedSpan > best.maxAllowedSpan;
+      const isTooWide =
+        !best ||
+        best.frettedSpan > best.maxAllowedSpan ||
+        !isValidFourFingerVoicing(best.assignments).valid;
 
       if (isTooWide || (pitchedNotes.length >= 2 && hasRangeShift)) {
         const alternativePasses: readonly (readonly number[])[] = [[12], [-12], [-12, 12]];
         for (const shifts of alternativePasses) {
           const uniformOrFlex = solveChordCluster(
             pitchedNotes,
-            targetTuning,
+            capoTuning,
             pitchShiftSemitones,
             minMidi,
             maxMidi,
+            maxRelativeFret,
             anchorFret,
             legatoTargetStringByOrigString,
             shifts,
@@ -677,10 +791,11 @@ export function remapNotesToTuning(
         for (const shift of [12, -12]) {
           const uniform = solveChordCluster(
             pitchedNotes,
-            targetTuning,
+            capoTuning,
             pitchShiftSemitones + shift,
             minMidi,
             maxMidi,
+            maxRelativeFret,
             anchorFret,
             legatoTargetStringByOrigString,
             [],
@@ -701,49 +816,64 @@ export function remapNotesToTuning(
       }
 
       // Pass 3: Natural chord voicing fallback!
-      // If the exact-octave voicing is STILL too wide (impossible hand stretch) or missing,
+      // If the exact-octave voicing is STILL too wide (impossible hand stretch) or invalid barre,
       // OR if a 3+ note chord stretches >= 4 frets when a compact natural open/barre shape exists
       // with the exact same root & pitch classes, snap to the natural playable shape.
+      const bestInvalidFinger = best ? !isValidFourFingerVoicing(best.assignments).valid : true;
       const shouldTryNaturalVoicing =
         pitchedNotes.length >= 2 &&
         (!best ||
           best.frettedSpan > best.maxAllowedSpan ||
+          bestInvalidFinger ||
           (pitchedNotes.length >= 3 && best.frettedSpan >= 4));
 
       let naturalVoicing: PlacementCandidate[] | null = null;
       if (shouldTryNaturalVoicing) {
         const candidateVoicing = findNaturalChordVoicing(
           pitchedNotes,
-          targetTuning,
+          capoTuning,
           pitchShiftSemitones,
+          maxRelativeFret,
           anchorFret,
           isBass,
         );
         if (candidateVoicing) {
           const { frettedSpan: natSpan } = evaluateChordSpan(candidateVoicing, isBass);
-          if (!best || best.frettedSpan > best.maxAllowedSpan || natSpan < best.frettedSpan - 1) {
+          if (
+            !best ||
+            best.frettedSpan > best.maxAllowedSpan ||
+            bestInvalidFinger ||
+            natSpan < best.frettedSpan - 1
+          ) {
             naturalVoicing = candidateVoicing;
           }
         }
       }
 
       const clusterFrets: number[] = [];
+      const chosenAssignments: Array<{ stringIndex: number; fret: number }> = [];
 
       if (naturalVoicing) {
-        // Assign the natural playable voicing cleanly onto the original note events
-        // (preserving root/bass, timing, velocity, and techniques; dropping only excess octave dupes).
+        revoicedChordCount += 1;
+        // Clear stale legato chains when a chord is re-voiced to a new natural shape
+        legatoTargetStringByOrigString.clear();
         for (let i = 0; i < naturalVoicing.length; i++) {
           const placed = naturalVoicing[i]!;
           const template = pitchedNotes[Math.min(i, pitchedNotes.length - 1)]!;
           const origId = i < pitchedNotes.length ? pitchedNotes[i]!.id : `${template.id}-nat-${i}`;
           if (placed.shifted) octaveShiftedCount += 1;
-          if (placed.fret > 0) clusterFrets.push(placed.fret);
+          if (placed.fret === 0) openStringCount += 1;
+          else clusterFrets.push(placed.fret);
+          if (placed.fret > 12) highFretCount += 1;
+          pitchedNoteTotal += 1;
+          chosenAssignments.push({ stringIndex: placed.stringIndex, fret: placed.fret });
 
           resultById.set(origId, {
             ...template,
             id: origId,
             stringIndex: placed.stringIndex,
-            fret: placed.fret,
+            // Store physical real fret so 3D fretboard & MIDI audio stay 1:1 with zero duplication
+            fret: placed.fret + capoFret,
             midiPitch: placed.pitch,
             noteName: midiToNoteName(placed.pitch),
             slideTargetFret: null,
@@ -755,7 +885,11 @@ export function remapNotesToTuning(
           const note = pitchedNotes[i]!;
           const placed = best.assignments[i]!;
           if (placed.shifted) octaveShiftedCount += 1;
-          if (placed.fret > 0) clusterFrets.push(placed.fret);
+          if (placed.fret === 0) openStringCount += 1;
+          else clusterFrets.push(placed.fret);
+          if (placed.fret > 12) highFretCount += 1;
+          pitchedNoteTotal += 1;
+          chosenAssignments.push({ stringIndex: placed.stringIndex, fret: placed.fret });
 
           if (note.isSlide || note.isHammerOn || note.isPullOff) {
             legatoTargetStringByOrigString.set(note.stringIndex, placed.stringIndex);
@@ -766,7 +900,7 @@ export function remapNotesToTuning(
           resultById.set(note.id, {
             ...note,
             stringIndex: placed.stringIndex,
-            fret: placed.fret,
+            fret: placed.fret + capoFret,
             midiPitch: placed.pitch,
             noteName: midiToNoteName(placed.pitch),
             // Clear old raw-tuning target frets; we'll recompute them below from the remapped sequence
@@ -781,19 +915,38 @@ export function remapNotesToTuning(
           const { pitch, shifted } = fitPitchToRange(desiredPitch, minMidi, maxMidi);
           if (shifted) octaveShiftedCount += 1;
           const clampedString = Math.max(0, Math.min(targetStringCount - 1, note.stringIndex));
-          const fret = Math.max(
+          const relFret = Math.max(
             0,
-            Math.min(MAX_PLAYABLE_FRET, pitch - targetTuning[clampedString]!),
+            Math.min(maxRelativeFret, pitch - capoTuning[clampedString]!),
           );
+          if (relFret === 0) openStringCount += 1;
+          else clusterFrets.push(relFret);
+          if (relFret > 12) highFretCount += 1;
+          pitchedNoteTotal += 1;
+          chosenAssignments.push({ stringIndex: clampedString, fret: relFret });
+
           resultById.set(note.id, {
             ...note,
             stringIndex: clampedString,
-            fret,
+            fret: relFret + capoFret,
             midiPitch: pitch,
             noteName: midiToNoteName(pitch),
             slideTargetFret: null,
             hammerPullTargetFret: null,
           });
+        }
+      }
+
+      if (pitchedNotes.length >= 2) {
+        const fingerInfo = isValidFourFingerVoicing(chosenAssignments);
+        if (fingerInfo.isBarre) barreChordCount += 1;
+        if (clusterFrets.length > 0) {
+          const minF = Math.min(...clusterFrets);
+          const maxF = Math.max(...clusterFrets);
+          totalSpanCost += maxF - minF;
+          if (maxF <= 4) openPosClusterCount += 1;
+        } else {
+          openPosClusterCount += 1;
         }
       }
 
@@ -829,10 +982,113 @@ export function remapNotesToTuning(
     lastIndexByString.set(curr.stringIndex, i);
   }
 
+  const openVoicingRatio = pitchedNoteTotal > 0 ? openStringCount / pitchedNoteTotal : 0;
+
   return {
-    notes: remapped,
-    octaveShiftedCount,
-    targetTuning,
-    targetStringCount,
+    result: {
+      notes: remapped,
+      octaveShiftedCount,
+      revoicedChordCount,
+      barreChordCount,
+      openVoicingRatio,
+      capoFret,
+      suggestedCapoFret: 0,
+      targetTuning,
+      targetStringCount,
+    },
+    openStringCount,
+    openPosClusterCount,
+    totalSpanCost,
+    highFretCount,
+  };
+}
+
+/**
+ * Evaluates capo frets C in {0..9} on `targetTuning` with `pitchShiftSemitones`.
+ * Rewards open strings relative to the capo, open-position chord clusters (0..4),
+ * and fewer barres/re-voicings; penalizes range-forced octave shifts.
+ * Recommends C > 0 only when ergonomic cost improves by at least 22% vs C = 0.
+ */
+export function suggestOptimalCapo(
+  notes: NoteEvent[],
+  targetTuningInput: number[],
+  pitchShiftSemitones = 0,
+): number {
+  const targetTuning = getNormalizedTuning(targetTuningInput, targetTuningInput.length || 6);
+  const isBass = targetTuning.length <= 5 && Math.max(...targetTuning) <= 48;
+  if (isBass || notes.length === 0) return 0;
+
+  // Sample up to 240 notes evenly across the song so capo suggestion stays instant on huge GP files
+  const sampleNotes =
+    notes.length <= 240
+      ? notes
+      : (() => {
+          const step = Math.ceil(notes.length / 240);
+          const out: NoteEvent[] = [];
+          for (let i = 0; i < notes.length; i += step) {
+            out.push(notes[i]!);
+          }
+          return out;
+        })();
+
+  const scoreCapo = (capo: number): number => {
+    const stats = runRemapInternal(sampleNotes, targetTuning, pitchShiftSemitones, capo);
+    const { result } = stats;
+    return (
+      result.octaveShiftedCount * 14 +
+      result.revoicedChordCount * 6 +
+      result.barreChordCount * 10 +
+      stats.totalSpanCost * 1.2 +
+      stats.highFretCount * 0.8 -
+      stats.openStringCount * 2.2 -
+      stats.openPosClusterCount * 2.8 +
+      capo * 0.4
+    );
+  };
+
+  const baselineCost = scoreCapo(0);
+  let bestCapo = 0;
+  let bestCost = baselineCost;
+
+  for (let capo = 1; capo <= MAX_CAPO_FRET; capo++) {
+    const cost = scoreCapo(capo);
+    if (cost < bestCost) {
+      bestCost = cost;
+      bestCapo = capo;
+    }
+  }
+
+  if (bestCapo === 0) return 0;
+
+  // Only recommend a capo when it yields a meaningful ergonomic improvement (>= 22%)
+  const improvement = baselineCost - bestCost;
+  const threshold =
+    baselineCost > 0 ? baselineCost * 0.22 : Math.max(8, Math.abs(baselineCost) * 0.22);
+  return improvement >= threshold ? bestCapo : 0;
+}
+
+/**
+ * Mathematically remaps a track's `NoteEvent[]` onto `targetTuningInput` with an optional
+ * `pitchShiftSemitones` offset (-12..+12) and optional `capoFret` (0..9, guitar only):
+ * - Target pitch for each note is `note.midiPitch + pitchShiftSemitones`.
+ * - Returned `note.fret` is the **physical real fret** on the neck (`relativeFret + capoFret`)
+ *   so 3D rendering and real MIDI pitch stay 1:1 with zero duplication.
+ * - 2D tab subtracts `capoFret` to display relative fret numbers.
+ */
+export function remapNotesToTuning(
+  notes: NoteEvent[],
+  targetTuningInput: number[],
+  pitchShiftSemitones = 0,
+  options?: RemapOptions,
+): RemapResult {
+  const capoFret = options?.capoFret ?? 0;
+  const stats = runRemapInternal(notes, targetTuningInput, pitchShiftSemitones, capoFret);
+  const suggestedCapoFret = options?.skipCapoSuggestion
+    ? 0
+    : suggestOptimalCapo(notes, targetTuningInput, pitchShiftSemitones);
+
+  return {
+    ...stats.result,
+    suggestedCapoFret,
   };
 }

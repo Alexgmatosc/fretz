@@ -5,6 +5,8 @@ import type { ExportAnimState, ExportAspectRatio } from '../../core/export/Video
 import { sampleDifficultyBgColor } from '../../core/music/DifficultyAnalyzer';
 import { evaluatePercussionFlash } from '../../core/music/PercussionAnalyzer';
 import { getInterpolatedCurrentMs, playbackRef } from '../../store/playbackRef';
+import { useAppStore } from '../../store/useAppStore';
+import { CapoBar3D } from '../fretboard3d/CapoBar3D';
 import { DynamicStrings } from '../fretboard3d/DynamicStrings';
 import { FretNumbers } from '../fretboard3d/FretNumbers';
 import { GlbGuitarModel } from '../fretboard3d/GlbGuitarModel';
@@ -492,6 +494,7 @@ export function StudioFretboardStage({
 }: StudioFretboardStageProps) {
   const orbGroupRef = useRef<THREE.Group | null>(null);
   const guitarGroupRef = useRef<THREE.Group | null>(null);
+  const capoFret = useAppStore((s) => s.capoFret);
   const isVertical = aspectRatio === '9:16';
   const diagonalY = isVertical ? STUDIO_PORTRAIT_Y : STUDIO_LANDSCAPE_Y;
   const effectiveModelId: InstrumentModelId = resolveEffectiveInstrumentModel(
@@ -577,6 +580,7 @@ export function StudioFretboardStage({
             )}
           </group>
           <DynamicStrings stringCount={stringCount} preset={preset} />
+          {capoFret > 0 && <CapoBar3D capoFret={capoFret} stringCount={stringCount} />}
           <NoteMarkers stringCount={stringCount} />
           <group ref={orbGroupRef}>
             <LeapingCometOrbs stringCount={stringCount} />

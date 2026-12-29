@@ -5,7 +5,9 @@ import {
   GUITAR_TUNING_PRESETS,
   computeTuningPitchShift,
   findTuningPresetById,
+  isValidFourFingerVoicing,
   remapNotesToTuning,
+  suggestOptimalCapo,
 } from './TuningRemapper';
 
 function makeNote(overrides: Partial<NoteEvent>): NoteEvent {
@@ -259,6 +261,86 @@ describe('TuningRemapper', () => {
     const dmPcs = new Set(dmRes.notes.map((n) => n.midiPitch % 12));
     expect(dmPcs).toEqual(new Set([2, 5, 9])); // D, F, A
     for (const n of dmRes.notes) {
+      expect(eStd[n.stringIndex]! + n.fret).toBe(n.midiPitch);
+    }
+  });
+
+  it('validates 4-finger and physical barre rules via isValidFourFingerVoicing', () => {
+    // Standard F major barre (1 3 3 2 1 1): 6 fretted notes, index barres fret 1, 3 remaining fingers
+    expect(
+      isValidFourFingerVoicing([
+        { stringIndex: 5, fret: 1 },
+        { stringIndex: 4, fret: 3 },
+        { stringIndex: 3, fret: 3 },
+        { stringIndex: 2, fret: 2 },
+        { stringIndex: 1, fret: 1 },
+        { stringIndex: 0, fret: 1 },
+      ]),
+    ).toEqual({ valid: true, isBarre: true });
+
+    // Invalid barre: high e (stringIndex 0) is open while barre is on fret 2 from low E (stringIndex 5)
+    expect(
+      isValidFourFingerVoicing([
+        { stringIndex: 5, fret: 2 },
+        { stringIndex: 4, fret: 4 },
+        { stringIndex: 3, fret: 4 },
+        { stringIndex: 2, fret: 3 },
+        { stringIndex: 1, fret: 2 },
+        { stringIndex: 0, fret: 0 },
+      ]),
+    ).toEqual({ valid: false, isBarre: true });
+
+    // Invalid 5-finger chord: 4 notes strictly above minFret + 1 barre = 5 fingers needed
+    expect(
+      isValidFourFingerVoicing([
+        { stringIndex: 5, fret: 1 },
+        { stringIndex: 4, fret: 2 },
+        { stringIndex: 3, fret: 3 },
+        { stringIndex: 2, fret: 4 },
+        { stringIndex: 1, fret: 5 },
+      ]),
+    ).toEqual({ valid: false, isBarre: true });
+
+    // 4 fretted notes (Cadd9 x 3 2 0 3 3) fits without barre
+    expect(
+      isValidFourFingerVoicing([
+        { stringIndex: 4, fret: 3 },
+        { stringIndex: 3, fret: 2 },
+        { stringIndex: 2, fret: 0 },
+        { stringIndex: 1, fret: 3 },
+        { stringIndex: 0, fret: 3 },
+      ]),
+    ).toEqual({ valid: true, isBarre: false });
+  });
+
+  it('suggests optimal capo for barre-heavy transposed songs and 0 for open/bass songs', () => {
+    const bass4 = BASS_TUNING_PRESETS.find((p) => p.id === 'bass-e-std-4')!.tuning;
+    // Easy open E minor / G chord progression in E Standard
+    const openSong = [
+      makeNote({ id: 'o1', stringIndex: 5, fret: 0, midiPitch: 40, startMs: 0 }),
+      makeNote({ id: 'o2', stringIndex: 4, fret: 2, midiPitch: 47, startMs: 0 }),
+      makeNote({ id: 'o3', stringIndex: 3, fret: 2, midiPitch: 52, startMs: 0 }),
+      makeNote({ id: 'o4', stringIndex: 2, fret: 0, midiPitch: 55, startMs: 0 }),
+      makeNote({ id: 'o5', stringIndex: 1, fret: 0, midiPitch: 59, startMs: 0 }),
+      makeNote({ id: 'o6', stringIndex: 0, fret: 0, midiPitch: 64, startMs: 0 }),
+    ];
+
+    // Already open in E Standard -> no capo needed
+    expect(suggestOptimalCapo(openSong, eStd, 0)).toBe(0);
+    // Bass never uses capo
+    expect(suggestOptimalCapo(openSong, bass4, 2)).toBe(0);
+
+    // Same open song shifted +2 semitones (now F#m barre chord 2 4 4 2 2 2) -> Capo 2 restores open Em!
+    const suggested = suggestOptimalCapo(openSong, eStd, 2);
+    expect(suggested).toBe(2);
+
+    const withCapo = remapNotesToTuning(openSong, eStd, 2, { capoFret: suggested });
+    expect(withCapo.capoFret).toBe(2);
+    expect(withCapo.openVoicingRatio).toBeGreaterThan(0.5);
+    expect(withCapo.barreChordCount).toBe(0);
+    // Every note must sit at physical fret >= capoFret and preserve real sounding MIDI pitch
+    for (const n of withCapo.notes) {
+      expect(n.fret).toBeGreaterThanOrEqual(suggested);
       expect(eStd[n.stringIndex]! + n.fret).toBe(n.midiPitch);
     }
   });

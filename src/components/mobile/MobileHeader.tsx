@@ -4,6 +4,8 @@ interface MobileHeaderProps {
   title: string | null;
   effectiveBpm: number;
   selectedTrackName: string;
+  tuningBadgeText?: string | null;
+  onOpenTuning?: () => void;
   onOpenLibrary: () => void;
   onLoadDemo: () => void;
   onOpenFile: () => void;
@@ -13,6 +15,8 @@ export function MobileHeader({
   title,
   effectiveBpm,
   selectedTrackName,
+  tuningBadgeText,
+  onOpenTuning,
   onOpenLibrary,
   onLoadDemo,
   onOpenFile,
@@ -40,6 +44,15 @@ export function MobileHeader({
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5">
+        {tuningBadgeText && onOpenTuning && (
+          <button
+            type="button"
+            onClick={onOpenTuning}
+            className="inline-flex h-7 items-center rounded-md border border-sky-400/35 bg-sky-500/15 px-2 font-mono text-[10px] font-semibold text-sky-200"
+          >
+            {tuningBadgeText}
+          </button>
+        )}
         {!title && (
           <button
             type="button"

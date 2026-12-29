@@ -24,6 +24,7 @@ import { TuningDrawer } from './components/controls/TuningDrawer';
 import { FretboardScene } from './components/fretboard3d/FretboardScene';
 import { MobileStudioShell } from './components/mobile/MobileStudioShell';
 import { ScrollingTabCanvas } from './components/tab2d/ScrollingTabCanvas';
+import { findTuningPresetById } from './core/music/TuningRemapper';
 import { ACCEPTED_SOUNDFONT_EXTENSIONS } from './core/engine/soundFonts';
 import { ACCEPTED_GP_EXTENSIONS, useFretzStudio } from './hooks/useFretzStudio';
 import { useAppStore } from './store/useAppStore';
@@ -39,6 +40,24 @@ export default function App() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const customSfInputRef = useRef<HTMLInputElement>(null);
   const studio = useFretzStudio(alphaTabHostRef);
+  const targetTuningPresetId = useAppStore((s) => s.targetTuningPresetId);
+  const transposeSemitones = useAppStore((s) => s.transposeSemitones);
+  const capoFret = useAppStore((s) => s.capoFret);
+  const setTuningOpen = useAppStore((s) => s.setTuningOpen);
+
+  const hasTuningBadge = targetTuningPresetId !== null || transposeSemitones !== 0 || capoFret > 0;
+  const tuningBadgeText = (() => {
+    const preset = targetTuningPresetId ? findTuningPresetById(targetTuningPresetId) : null;
+    const parts: string[] = [];
+    if (preset) parts.push(preset.shortLabel);
+    if (capoFret > 0) parts.push(`Capo ${capoFret}`);
+    else if (transposeSemitones !== 0) {
+      parts.push(`${transposeSemitones > 0 ? '+' : ''}${transposeSemitones} st`);
+    } else if (preset) {
+      parts.push('Remapped');
+    }
+    return parts.join(' · ');
+  })();
 
   return (
     <div
@@ -120,6 +139,8 @@ export default function App() {
           onCountInToggle={studio.handleCountInToggle}
           onSeekMeasure={studio.handleSeekMeasure}
           onSetLoopRange={studio.handleSetLoopRange}
+          tuningBadgeText={hasTuningBadge ? tuningBadgeText : null}
+          onOpenTuning={() => setTuningOpen(true)}
           onOpenLibrary={studio.openLibraryDrawer}
         />
       ) : (
@@ -178,6 +199,17 @@ export default function App() {
                       </option>
                     ))}
                   </select>
+                )}
+
+                {studio.metadata && hasTuningBadge && (
+                  <button
+                    type="button"
+                    onClick={() => setTuningOpen(true)}
+                    title="Open Tuning, Pitch & Capo panel"
+                    className="inline-flex h-7 items-center rounded-md border border-sky-400/35 bg-sky-500/15 px-2 font-mono text-[11px] font-semibold text-sky-200 transition hover:bg-sky-500/25"
+                  >
+                    {tuningBadgeText}
+                  </button>
                 )}
 
                 {studio.metadata && (
@@ -416,6 +448,9 @@ export default function App() {
       <TuningDrawer
         onTargetTuningChange={studio.handleTargetTuningChange}
         onTransposeChange={studio.handleTransposeChange}
+        onCapoEnabledChange={studio.handleCapoEnabledChange}
+        onCapoAutoChange={studio.handleCapoAutoChange}
+        onCapoFretChange={studio.handleCapoFretChange}
       />
 
       <LibraryDrawer
