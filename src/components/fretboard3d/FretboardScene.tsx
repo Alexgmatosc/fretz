@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { AlertTriangle, Camera, RotateCcw, Sparkles } from 'lucide-react';
 import * as THREE from 'three';
@@ -7,18 +7,15 @@ import {
   sampleDifficultyGradient,
 } from '../../core/music/DifficultyAnalyzer';
 import { evaluatePercussionFlash } from '../../core/music/PercussionAnalyzer';
+import { FretboardRig } from '../../shared/fretboard3d/FretboardRig';
+import {
+  computeSmartFraming,
+  useSmartFretboardCamera,
+} from '../../shared/fretboard3d/useSmartFretboardCamera';
 import { subscribeFrame, wakeFrameScheduler } from '../../store/frameScheduler';
 import { saveUserPreferences } from '../../store/persistence';
 import { getInterpolatedCurrentMs, playbackRef } from '../../store/playbackRef';
 import { useAppStore } from '../../store/useAppStore';
-import { CapoBar3D } from './CapoBar3D';
-import { DynamicStrings } from './DynamicStrings';
-import { FretNumbers } from './FretNumbers';
-import { GlbGuitarModel } from './GlbGuitarModel';
-import { InstrumentBody } from './InstrumentBody';
-import { LeapingCometOrbs } from './LeapingCometOrbs';
-import { NeckMesh } from './NeckMesh';
-import { NoteMarkers } from './NoteMarkers';
 import { WebGLErrorBoundary } from './WebGLErrorBoundary';
 import { getFretCenterX } from './fretboardGeometry';
 import {
@@ -413,71 +410,9 @@ interface SmartCameraProps {
   isVerticalView: boolean;
 }
 
-/**
- * Scans `trackNotes` in O(log N) for the local phrase window `[currentMs - 320, currentMs + 1450]`
- * so the camera knows ahead of time when fast/wide fret jumps are happening and smoothly zooms out
- * instead of whipping side-to-side.
- */
-function measurePhraseWindowX(currentMs: number): {
-  minX: number;
-  maxX: number;
-  count: number;
-} {
-  const { trackNotes, activeNotes, upcomingNotes } = playbackRef;
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let count = 0;
-
-  // Open strings (fret 0) span the full neck and are always visible,
-  // so exclude them from camera framing & zoom calculations.
-  const includeFret = (fret: number) => {
-    if (fret <= 0) return;
-    const x = getFretCenterX(Math.min(22, fret));
-    if (x < minX) minX = x;
-    if (x > maxX) maxX = x;
-    count += 1;
-  };
-
-  // Always include every currently active note so marked notes never leave the frame
-  for (let i = 0; i < activeNotes.length; i++) {
-    includeFret(activeNotes[i]!.fret);
-  }
-
-  // Scan the phrase window around currentMs in trackNotes via binary search
-  const n = trackNotes.length;
-  if (n > 0) {
-    const windowStart = currentMs - 320;
-    const windowEnd = currentMs + 1450;
-
-    let low = 0;
-    let high = n;
-    while (low < high) {
-      const mid = (low + high) >> 1;
-      if ((trackNotes[mid]?.startMs ?? 0) < windowStart) {
-        low = mid + 1;
-      } else {
-        high = mid;
-      }
-    }
-
-    for (let i = low; i < n; i++) {
-      const note = trackNotes[i]!;
-      if (note.startMs > windowEnd) break;
-      includeFret(note.fret);
-    }
-  } else {
-    for (let i = 0; i < upcomingNotes.length; i++) {
-      includeFret(upcomingNotes[i]!.fret);
-    }
-  }
-
-  return { minX, maxX, count };
-}
-
 function SmartCamera({ cameraPreset, diagonalY, isVerticalView }: SmartCameraProps) {
   const { camera } = useThree();
-  const currentFocusX = useRef(getFretCenterX(5));
-  const currentZoom = useRef(1.0);
+  const { focusXRef, zoomRef, step } = useSmartFretboardCamera(5);
   const offsetVec = useRef(new THREE.Vector3(...CAMERA_OFFSETS[cameraPreset]));
   const targetOffset = useRef(new THREE.Vector3(...CAMERA_OFFSETS[cameraPreset]));
   const lookAtVec = useRef(new THREE.Vector3());
@@ -489,71 +424,49 @@ function SmartCamera({ cameraPreset, diagonalY, isVerticalView }: SmartCameraPro
     let lateralRate = 2.4;
 
     if (cameraPreset === 'focus' || cameraPreset === 'pov') {
-      const currentMs = getInterpolatedCurrentMs();
-      const { minX, maxX, count } = measurePhraseWindowX(currentMs);
+      const safeHalfAt1x = cameraPreset === 'pov' ? 2.1 : 2.9;
+      const framing = computeSmartFraming({
+        currentMs: getInterpolatedCurrentMs(),
+        currentFocusX: focusXRef.current,
+        lookBackMs: 320,
+        lookAheadMs: 1450,
+        minClampFret: 0,
+        maxClampFret: 20,
+        minFocusFret: 2,
+        maxFocusFret: 17,
+        comfortableSpan: cameraPreset === 'pov' ? 3.2 : 4.2,
+        spanZoomSlope: 0.165,
+        safeHalfAt1x,
+        maxZoom: 2.35,
+      });
 
-      if (count > 0) {
-        const clampedMin = Math.max(getFretCenterX(0), minX);
-        const clampedMax = Math.min(getFretCenterX(20), maxX);
-        const phraseMidX = (clampedMin + clampedMax) * 0.5;
-        const phraseSpanX = Math.max(0, clampedMax - clampedMin);
-
-        // Zoom out cleanly whenever notes span a wide region or jump rapidly across frets,
-        // keeping the exact same camera angle and minimizing horizontal camera travel.
-        const comfortableCloseSpan = cameraPreset === 'pov' ? 3.2 : 4.2;
-        const spanZoom =
-          phraseSpanX > comfortableCloseSpan
-            ? 1.0 + (phraseSpanX - comfortableCloseSpan) * 0.165
-            : 1.0;
-
-        // Also guarantee every currently active fretted note stays safely inside the current frame
-        let maxActiveDist = 0;
-        const { activeNotes } = playbackRef;
-        for (let i = 0; i < activeNotes.length; i++) {
-          const note = activeNotes[i]!;
-          if (note.fret <= 0) continue;
-          const ax = getFretCenterX(note.fret);
-          const d = Math.abs(ax - currentFocusX.current);
-          if (d > maxActiveDist) maxActiveDist = d;
-        }
-        const safeHalfAt1x = cameraPreset === 'pov' ? 2.1 : 2.9;
-        const containmentZoom = maxActiveDist > safeHalfAt1x ? maxActiveDist / safeHalfAt1x : 1.0;
-
-        desiredZoom = Math.max(1.0, Math.min(2.35, Math.max(spanZoom, containmentZoom)));
-        desiredLocalX = Math.max(getFretCenterX(2), Math.min(getFretCenterX(17), phraseMidX));
+      if (framing.hasTarget) {
+        desiredLocalX = framing.desiredLocalX;
+        desiredZoom = framing.desiredZoom;
 
         // Deadzone: if the entire phrase already fits inside the current frame, drift very gently
-        // so fast passages look rock-steady instead of whipping left and right.
-        const currentSafeHalf = safeHalfAt1x * currentZoom.current * 0.92;
+        const currentSafeHalf = safeHalfAt1x * zoomRef.current * 0.92;
         const fitsInCurrentView =
-          clampedMin >= currentFocusX.current - currentSafeHalf &&
-          clampedMax <= currentFocusX.current + currentSafeHalf;
+          Math.abs(desiredLocalX - focusXRef.current) + framing.phraseSpanX * 0.5 <=
+          currentSafeHalf;
 
         lateralRate = fitsInCurrentView ? 0.65 : 2.1;
       } else {
-        // Hold current fretted position smoothly during open-string-only passages or rests
-        desiredLocalX = currentFocusX.current;
+        desiredLocalX = focusXRef.current;
         desiredZoom = 1.0;
         lateralRate = 1.2;
       }
     }
 
-    // Asymmetric zoom damping: zoom OUT responsively to anticipate wide jumps,
-    // zoom IN calmly once the passage settles into a tight position (zero pumping!).
-    const zoomRate = desiredZoom > currentZoom.current ? 4.8 : 1.15;
-    const zoomAlpha = 1 - Math.exp(-safeDelta * zoomRate);
-    currentZoom.current = THREE.MathUtils.lerp(currentZoom.current, desiredZoom, zoomAlpha);
-
-    const slideAlpha = 1 - Math.exp(-safeDelta * lateralRate);
-    currentFocusX.current = THREE.MathUtils.lerp(currentFocusX.current, desiredLocalX, slideAlpha);
-    const worldFocus = localXToWorld(currentFocusX.current, diagonalY);
+    // Asymmetric zoom damping: zoom OUT responsively, zoom IN calmly (zero pumping!)
+    const { focusX, zoom } = step(safeDelta, desiredLocalX, desiredZoom, lateralRate, 4.8, 1.15);
+    const worldFocus = localXToWorld(focusX, diagonalY);
 
     const [ox, oy, oz] = CAMERA_OFFSETS[cameraPreset];
     const verticalScale =
       isVerticalView && (cameraPreset === 'focus' || cameraPreset === 'instrument') ? 1.12 : 1.0;
     const zoomScale =
-      (cameraPreset === 'focus' || cameraPreset === 'pov' ? currentZoom.current : 1.0) *
-      verticalScale;
+      (cameraPreset === 'focus' || cameraPreset === 'pov' ? zoom : 1.0) * verticalScale;
     targetOffset.current.set(ox * zoomScale, oy * zoomScale, oz * zoomScale);
     const presetAlpha = 1 - Math.exp(-safeDelta * 6.5);
     offsetVec.current.lerp(targetOffset.current, presetAlpha);
@@ -665,9 +578,6 @@ export function FretboardScene({
     stringCount,
   );
   const preset = INSTRUMENT_PRESETS[effectiveModelId];
-  const useGlbModel = Boolean(
-    preset.isGlbModel && (!preset.glbStringCount || preset.glbStringCount === stringCount),
-  );
   const initialWorld = localXToWorld(
     cameraPreset === 'focus' || cameraPreset === 'pov' ? getFretCenterX(5) : 11.0,
     diagonalY,
@@ -846,29 +756,14 @@ export function FretboardScene({
               isVerticalView={isVerticalView}
             />
 
-            <group rotation={[0, diagonalY, 0]}>
-              {useGlbModel ? (
-                <Suspense fallback={<NeckMesh stringCount={stringCount} preset={preset} />}>
-                  <GlbGuitarModel modelId={effectiveModelId} />
-                </Suspense>
-              ) : (
-                <>
-                  <InstrumentBody stringCount={stringCount} preset={preset} />
-                  <NeckMesh stringCount={stringCount} preset={preset} />
-                </>
-              )}
-              <DynamicStrings stringCount={stringCount} preset={preset} capoFret={capoFret} />
-              {capoFret > 0 && <CapoBar3D capoFret={capoFret} stringCount={stringCount} />}
-              <NoteMarkers stringCount={stringCount} capoFret={capoFret} />
-              <LeapingCometOrbs stringCount={stringCount} capoFret={capoFret} />
-              <FretNumbers
-                stringCount={stringCount}
-                tuning={tuning}
-                uprightRotation={-diagonalY}
-                isVerticalView={isVerticalView}
-                capoFret={capoFret}
-              />
-            </group>
+            <FretboardRig
+              stringCount={stringCount}
+              tuning={tuning}
+              instrumentModel={effectiveModelId}
+              diagonalY={diagonalY}
+              isVerticalView={isVerticalView}
+              capoFret={capoFret}
+            />
           </Canvas>
         </WebGLErrorBoundary>
       )}
