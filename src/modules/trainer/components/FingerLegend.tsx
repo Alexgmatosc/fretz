@@ -1,5 +1,5 @@
-import { getColorThemeById } from '../../core/visual/colorThemes';
-import { useAppStore } from '../../store/useAppStore';
+import { getColorThemeById } from '../../../core/visual/colorThemes';
+import { useAppStore } from '../../../store/useAppStore';
 
 export function FingerLegend() {
   const colorThemeId = useAppStore((s) => s.colorThemeId);

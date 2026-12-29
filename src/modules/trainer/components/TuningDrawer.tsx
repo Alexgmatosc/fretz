@@ -1,7 +1,7 @@
 import { Minus, Plus, RotateCcw, Sliders, Sparkles, X } from 'lucide-react';
-import { formatTuningSummary } from '../../core/music/TuningHelper';
-import { findTuningPresetById, getTuningPresetsForTrack } from '../../core/music/TuningRemapper';
-import { useAppStore } from '../../store/useAppStore';
+import { formatTuningSummary } from '../../../core/music/TuningHelper';
+import { findTuningPresetById, getTuningPresetsForTrack } from '../../../core/music/TuningRemapper';
+import { useAppStore } from '../../../store/useAppStore';
 
 interface TuningDrawerProps {
   onTargetTuningChange: (presetId: string | null) => void;

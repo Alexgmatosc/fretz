@@ -1,4 +1,4 @@
-import type { ChordEvent } from '../../core/engine/types';
+import type { ChordEvent } from '../../../core/engine/types';
 
 interface ChordCardProps {
   chord: ChordEvent | null;

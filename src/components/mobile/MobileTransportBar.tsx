@@ -59,6 +59,8 @@ export function MobileTransportBar({
   const tuningMode = useAppStore((s) => s.tuningMode);
   const targetTuningPresetId = useAppStore((s) => s.targetTuningPresetId);
   const transposeSemitones = useAppStore((s) => s.transposeSemitones);
+  const activeModule = useAppStore((s) => s.activeModule);
+  const isTrainer = activeModule === 'trainer';
 
   const progressBarRef = useRef<HTMLDivElement>(null);
   const timeRef = useRef<HTMLSpanElement>(null);
@@ -173,60 +175,62 @@ export function MobileTransportBar({
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            disabled={!canPlay}
-            aria-pressed={hasLoop}
-            onClick={onToggleLoop}
-            className={`inline-flex h-10 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-medium disabled:opacity-35 ${
-              hasLoop
-                ? 'border-[#3b82f6]/60 bg-[#3b82f6]/20 text-blue-100'
-                : 'border-white/10 bg-[#1d2026] text-neutral-300'
-            }`}
-          >
-            <Repeat className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="font-mono tabular-nums">
-              {hasLoop ? `${loopStartMeasure + 1}–${loopEndMeasure + 1}` : 'Clip'}
-            </span>
-          </button>
+        {isTrainer && (
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={!canPlay}
+              aria-pressed={hasLoop}
+              onClick={onToggleLoop}
+              className={`inline-flex h-10 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-medium disabled:opacity-35 ${
+                hasLoop
+                  ? 'border-[#3b82f6]/60 bg-[#3b82f6]/20 text-blue-100'
+                  : 'border-white/10 bg-[#1d2026] text-neutral-300'
+              }`}
+            >
+              <Repeat className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="font-mono tabular-nums">
+                {hasLoop ? `${loopStartMeasure + 1}–${loopEndMeasure + 1}` : 'Clip'}
+              </span>
+            </button>
 
-          <button
-            type="button"
-            disabled={!canPlay}
-            aria-pressed={activeSheet === 'speed'}
-            onClick={() => onToggleSheet('speed')}
-            className={`inline-flex h-10 items-center gap-1 rounded-xl border px-2.5 font-mono text-[11px] font-medium tabular-nums disabled:opacity-35 ${
-              activeSheet === 'speed' || speedPct !== 100
-                ? 'border-[#3b82f6]/50 bg-[#3b82f6]/15 text-blue-100'
-                : 'border-white/10 bg-[#1d2026] text-neutral-200'
-            }`}
-          >
-            <Gauge className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{speedPct}%</span>
-          </button>
+            <button
+              type="button"
+              disabled={!canPlay}
+              aria-pressed={activeSheet === 'speed'}
+              onClick={() => onToggleSheet('speed')}
+              className={`inline-flex h-10 items-center gap-1 rounded-xl border px-2.5 font-mono text-[11px] font-medium tabular-nums disabled:opacity-35 ${
+                activeSheet === 'speed' || speedPct !== 100
+                  ? 'border-[#3b82f6]/50 bg-[#3b82f6]/15 text-blue-100'
+                  : 'border-white/10 bg-[#1d2026] text-neutral-200'
+              }`}
+            >
+              <Gauge className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{speedPct}%</span>
+            </button>
 
-          <button
-            type="button"
-            disabled={!canPlay}
-            aria-pressed={metronomeEnabled}
-            onClick={() => onMetronomeToggle(!metronomeEnabled)}
-            aria-label="Toggle metronome click"
-            className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border disabled:opacity-35 ${
-              metronomeEnabled
-                ? 'border-amber-400/50 bg-amber-500/20 text-amber-200'
-                : 'border-white/10 bg-[#1d2026] text-neutral-400'
-            }`}
-          >
-            <Timer className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
+            <button
+              type="button"
+              disabled={!canPlay}
+              aria-pressed={metronomeEnabled}
+              onClick={() => onMetronomeToggle(!metronomeEnabled)}
+              aria-label="Toggle metronome click"
+              className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border disabled:opacity-35 ${
+                metronomeEnabled
+                  ? 'border-amber-400/50 bg-amber-500/20 text-amber-200'
+                  : 'border-white/10 bg-[#1d2026] text-neutral-400'
+              }`}
+            >
+              <Timer className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Row 2: Mobile App Bottom Navigation Tabs */}
       <nav
         aria-label="Mobile studio panels"
-        className="grid grid-cols-5 border-t border-white/6 bg-[#111215]"
+        className={`grid border-t border-white/6 bg-[#111215] ${isTrainer ? 'grid-cols-5' : 'grid-cols-4'}`}
       >
         <button
           type="button"
@@ -239,19 +243,21 @@ export function MobileTransportBar({
           <span>Tracks</span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            onCloseSheet();
-            setTuningOpen(true);
-          }}
-          className={`relative flex flex-col items-center gap-0.5 py-2 text-[10px] font-medium ${
-            hasTuningOverride ? 'text-amber-300' : 'text-neutral-400'
-          }`}
-        >
-          <Sliders className="h-4 w-4" aria-hidden="true" />
-          <span>{tuningBadge ?? 'Tuning'}</span>
-        </button>
+        {isTrainer && (
+          <button
+            type="button"
+            onClick={() => {
+              onCloseSheet();
+              setTuningOpen(true);
+            }}
+            className={`relative flex flex-col items-center gap-0.5 py-2 text-[10px] font-medium ${
+              hasTuningOverride ? 'text-amber-300' : 'text-neutral-400'
+            }`}
+          >
+            <Sliders className="h-4 w-4" aria-hidden="true" />
+            <span>{tuningBadge ?? 'Tuning'}</span>
+          </button>
+        )}
 
         <button
           type="button"

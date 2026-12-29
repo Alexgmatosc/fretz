@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Play, Upload, X } from 'lucide-react';
-import { ChordCard } from '../chords/ChordCard';
-import { FingerLegend } from '../controls/FingerLegend';
+import { ChordCard } from '../../modules/trainer/components/ChordCard';
+import { FingerLegend } from '../../modules/trainer/components/FingerLegend';
 import { FretboardScene } from '../fretboard3d/FretboardScene';
 import type { CameraPresetId, InstrumentModelId } from '../fretboard3d/instrumentPresets';
 import { ScrollingTabCanvas } from '../tab2d/ScrollingTabCanvas';
@@ -83,6 +83,8 @@ export function MobileStudioShell({
   const currentChord = useAppStore((s) => s.currentChord);
   const playbackSpeed = useAppStore((s) => s.playbackSpeed);
   const showChords = useAppStore((s) => s.showChords);
+  const activeModule = useAppStore((s) => s.activeModule);
+  const isTrainer = activeModule === 'trainer';
 
   const baseBpm = metadata?.tempo ?? 0;
   const effectiveBpm = baseBpm > 0 ? Math.round(baseBpm * playbackSpeed) : 0;
@@ -188,13 +190,13 @@ export function MobileStudioShell({
             compactHud
           />
 
-          {showLegend && (
+          {isTrainer && showLegend && (
             <div className="pointer-events-none absolute bottom-2 left-2 z-10 max-w-[92%]">
               <FingerLegend />
             </div>
           )}
 
-          {metadata && showChords && (
+          {isTrainer && metadata && showChords && (
             <div className="pointer-events-none absolute right-2 bottom-2 z-10 origin-bottom-right scale-90">
               <ChordCard chord={currentChord} compact />
             </div>
