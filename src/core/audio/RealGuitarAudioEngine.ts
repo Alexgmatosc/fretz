@@ -79,8 +79,8 @@ export class RealGuitarAudioEngine implements IAudioEngine {
     this.ctx = ctx;
 
     const sampler = new RealGuitarDiSampler(ctx, {
-      maxMemoryBytes: (this.isMobile ? 8 : 20) * 1024 * 1024,
-      lookAheadSec: 0.045,
+      maxMemoryBytes: (this.isMobile ? 16 : 48) * 1024 * 1024,
+      lookAheadSec: 0.14,
     });
 
     const manifest = await sampler.loadManifest();

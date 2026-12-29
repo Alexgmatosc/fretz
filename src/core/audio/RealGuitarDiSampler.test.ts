@@ -176,12 +176,13 @@ describe('RealGuitarDiSampler — selectBestDiSample (#33)', () => {
     expect(dead?.entry.id).toBe('LowE_f00_mute_hard');
   });
 
-  it('computes accurate playbackRate for transposition and harmonics', () => {
-    const octaveUp = selectBestDiSample(
+  it('computes accurate playbackRate for transposition without double-shifting harmonics', () => {
+    // alphaTab's note.realValue already carries the exact harmonic pitch (e.g. 52 for 12th fret E2 harmonic)
+    const harmonic = selectBestDiSample(
       SAMPLE_MANIFEST,
-      makeNote({ isHarmonic: true, velocity: 0.6 }),
+      makeNote({ isHarmonic: true, midiPitch: 52, velocity: 0.6 }),
     );
-    expect(octaveUp?.playbackRate).toBeCloseTo(2.0, 1);
+    expect(harmonic?.playbackRate).toBeCloseTo(2.0, 1);
 
     const transposed = selectBestDiSample(SAMPLE_MANIFEST, makeNote({ velocity: 0.6 }), 2);
     expect(transposed?.playbackRate).toBeCloseTo(Math.pow(2, 2 / 12), 1);

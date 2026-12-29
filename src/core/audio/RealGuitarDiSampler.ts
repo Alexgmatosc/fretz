@@ -75,10 +75,8 @@ export function selectBestDiSample(
     desiredVelocity = velocity < 0.42 ? 'soft' : velocity < 0.78 ? 'medium' : 'hard';
   }
 
-  let targetMidi = note.midiPitch + transposeSemitones;
-  if (note.isHarmonic) {
-    targetMidi += 12;
-  }
+  // Note: alphaTab's `note.realValue` (`midiPitch`) already includes harmonic overtone pitch.
+  const targetMidi = note.midiPitch + transposeSemitones;
 
   // Filter by articulation first; Geoff's Guitar DI models dead notes using `palm-mute` hard
   // samples with a 20 ms hold + 30 ms decay envelope (`sw_last=26` in geoffs-guitar-di.sfz).
@@ -184,6 +182,7 @@ export class RealGuitarDiSampler {
   private lruClock = 0;
   private transposeSemitones = 0;
   private lastScheduledSongMs = -1;
+  private lastWindowEndMs = -1;
   private disposed = false;
 
   constructor(ctx: BaseAudioContext, options: RealGuitarDiSamplerOptions = {}) {
@@ -191,8 +190,8 @@ export class RealGuitarDiSampler {
     this.outputBus = ctx.createGain();
     this.outputBus.gain.value = 1.0;
     this.manifestUrl = options.manifestUrl ?? GEOFFS_DI_MANIFEST_URL;
-    this.maxMemoryBytes = options.maxMemoryBytes ?? 16 * 1024 * 1024;
-    this.lookAheadSec = options.lookAheadSec ?? 0.045;
+    this.maxMemoryBytes = options.maxMemoryBytes ?? 48 * 1024 * 1024;
+    this.lookAheadSec = options.lookAheadSec ?? 0.14;
     this.fetchFn = options.fetchFn ?? ((input, init) => fetch(input, init));
   }
 
@@ -231,7 +230,7 @@ export class RealGuitarDiSampler {
    * Lazily prefetches the unique DI samples used by a track (typically 15–35 compact MP3s)
    * without blocking initial load or playback.
    */
-  public async prefetchForTrack(notes: ReadonlyArray<NoteEvent>, maxFiles = 36): Promise<void> {
+  public async prefetchForTrack(notes: ReadonlyArray<NoteEvent>, maxFiles = 96): Promise<void> {
     const manifest = await this.loadManifest();
     if (!manifest || this.disposed) return;
 
@@ -338,8 +337,14 @@ export class RealGuitarDiSampler {
 
     const speed = Math.max(0.25, Math.min(2.0, playbackSpeed || 1));
     const lookAheadSongMs = this.lookAheadSec * 1000 * speed;
-    const windowStartMs = currentMs - 20;
+    // Continuous gap-free scan window: always start from the previous window's end
+    // so slower JS tick intervals (~80-120 ms) can NEVER skip a note in between ticks.
+    const windowStartMs =
+      this.lastWindowEndMs >= 0
+        ? Math.min(currentMs - 25, this.lastWindowEndMs - 5)
+        : currentMs - 25;
     const windowEndMs = currentMs + lookAheadSongMs;
+    this.lastWindowEndMs = windowEndMs;
     const nowCtx = this.ctx.currentTime;
 
     // Binary search for first note with startMs >= windowStartMs
@@ -364,9 +369,14 @@ export class RealGuitarDiSampler {
       this.triggerNoteAt(note, startTime, durationSec);
     }
 
-    // Keep scheduledNoteIds bounded on long songs
-    if (this.scheduledNoteIds.size > 256) {
-      this.scheduledNoteIds.clear();
+    // Sliding eviction of old note IDs without wiping recently scheduled notes
+    if (this.scheduledNoteIds.size > 512) {
+      const excess = this.scheduledNoteIds.size - 256;
+      let removed = 0;
+      for (const id of this.scheduledNoteIds) {
+        this.scheduledNoteIds.delete(id);
+        if (++removed >= excess) break;
+      }
     }
   }
 
@@ -426,9 +436,9 @@ export class RealGuitarDiSampler {
 
     const source = ctx.createBufferSource();
     source.buffer = buffer;
-    source.playbackRate.setValueAtTime(selection.playbackRate, safeStart);
 
-    // Continuous pitch modulation: Bend curve (`BendCurvePoint[]`)
+    // Continuous pitch modulation: NEVER schedule setValueAtTime at the same timestamp as
+    // setValueCurveAtTime (Chrome/Safari throws NotSupportedError and drops the note!).
     if (note.isBend && note.bendCurve && note.bendCurve.length >= 2) {
       const steps = 24;
       const curve = new Float32Array(steps);
@@ -440,15 +450,18 @@ export class RealGuitarDiSampler {
       }
       source.playbackRate.setValueCurveAtTime(curve, safeStart, Math.max(0.04, durationSec));
     } else if (note.isBend && note.bendQuarterTones > 0) {
+      source.playbackRate.setValueAtTime(selection.playbackRate, safeStart);
       const targetRate = selection.playbackRate * Math.pow(2, (note.bendQuarterTones * 0.5) / 12);
       source.playbackRate.linearRampToValueAtTime(
         targetRate,
         safeStart + Math.min(0.22, durationSec * 0.55),
       );
-    }
-
-    // Continuous pitch modulation: Slide to target fret
-    if (note.isSlide && note.slideTargetFret !== null && note.slideTargetFret !== note.fret) {
+    } else if (
+      note.isSlide &&
+      note.slideTargetFret !== null &&
+      note.slideTargetFret !== note.fret
+    ) {
+      source.playbackRate.setValueAtTime(selection.playbackRate, safeStart);
       const deltaSemis = note.slideTargetFret - note.fret;
       const targetRate = Math.max(
         0.25,
@@ -457,6 +470,8 @@ export class RealGuitarDiSampler {
       const slideStart = safeStart + durationSec * 0.45;
       source.playbackRate.setValueAtTime(selection.playbackRate, slideStart);
       source.playbackRate.exponentialRampToValueAtTime(targetRate, safeStart + durationSec);
+    } else {
+      source.playbackRate.setValueAtTime(selection.playbackRate, safeStart);
     }
 
     // Continuous pitch modulation: Vibrato LFO (~5.6 Hz, ±22 cents)
@@ -534,6 +549,7 @@ export class RealGuitarDiSampler {
   public allNotesOff(): void {
     this.scheduledNoteIds.clear();
     this.lastScheduledSongMs = -1;
+    this.lastWindowEndMs = -1;
     const now = this.ctx.currentTime;
     for (const voice of this.activeByString.values()) {
       try {
