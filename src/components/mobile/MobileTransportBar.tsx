@@ -13,7 +13,8 @@ import {
   Timer,
 } from 'lucide-react';
 import { findTuningPresetById } from '../../core/music/TuningRemapper';
-import { getInterpolatedCurrentMs, playbackRef } from '../../store/playbackRef';
+import { subscribeFrame } from '../../store/frameScheduler';
+import { playbackRef } from '../../store/playbackRef';
 import { useAppStore } from '../../store/useAppStore';
 
 export type MobileSheet = 'none' | 'tracks' | 'speed' | 'view';
@@ -63,30 +64,33 @@ export function MobileTransportBar({
   const timeRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
-    let rafId = 0;
     let lastTick = 0;
+    let lastPct = '';
+    let lastText = '';
 
-    const tick = (now: number) => {
-      if (now - lastTick >= 90) {
-        lastTick = now;
-        const currentMs = getInterpolatedCurrentMs(now);
-        const { endMs } = playbackRef;
-        if (progressBarRef.current) {
-          const pct = endMs > 0 ? Math.min(100, Math.max(0, (currentMs / endMs) * 100)) : 0;
-          progressBarRef.current.style.width = `${pct.toFixed(1)}%`;
-        }
-        if (timeRef.current) {
-          const cur = Math.floor(Math.max(0, currentMs) / 1000);
-          const end = Math.floor(Math.max(0, endMs) / 1000);
-          const fmt = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-          timeRef.current.textContent = `${fmt(cur)}/${fmt(end)}`;
+    return subscribeFrame((frame) => {
+      if (frame.now - lastTick < 90) return;
+      lastTick = frame.now;
+      const { endMs } = playbackRef;
+      if (progressBarRef.current) {
+        const pct = endMs > 0 ? Math.min(100, Math.max(0, (frame.currentMs / endMs) * 100)) : 0;
+        const pctStr = `${pct.toFixed(1)}%`;
+        if (pctStr !== lastPct) {
+          lastPct = pctStr;
+          progressBarRef.current.style.width = pctStr;
         }
       }
-      rafId = window.requestAnimationFrame(tick);
-    };
-
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
+      if (timeRef.current) {
+        const cur = Math.floor(Math.max(0, frame.currentMs) / 1000);
+        const end = Math.floor(Math.max(0, endMs) / 1000);
+        const fmt = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+        const text = `${fmt(cur)}/${fmt(end)}`;
+        if (text !== lastText) {
+          lastText = text;
+          timeRef.current.textContent = text;
+        }
+      }
+    }, 300);
   }, []);
 
   const isPlaying = status === 'playing';

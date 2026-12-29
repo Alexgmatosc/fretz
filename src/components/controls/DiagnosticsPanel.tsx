@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { subscribeFrame } from '../../store/frameScheduler';
 import { playbackRef } from '../../store/playbackRef';
 import type { NoteEvent } from '../../core/engine/types';
 
@@ -91,13 +92,13 @@ export function DiagnosticsPanel({ measureCount, selectedTrackName }: Diagnostic
   const frameRateElRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
-    let rafId = 0;
     let lastActiveSig = '__init__';
     let lastUpcomingSig = '__init__';
     let frames = 0;
     let lastFpsSample = performance.now();
 
-    const update = (now: number) => {
+    return subscribeFrame((frame) => {
+      const now = frame.now;
       frames += 1;
       if (now - lastFpsSample >= 500) {
         const fps = Math.round((frames * 1000) / (now - lastFpsSample));
@@ -177,12 +178,7 @@ export function DiagnosticsPanel({ measureCount, selectedTrackName }: Diagnostic
           });
         }
       }
-
-      rafId = window.requestAnimationFrame(update);
-    };
-
-    rafId = window.requestAnimationFrame(update);
-    return () => window.cancelAnimationFrame(rafId);
+    }, 500);
   }, [measureCount]);
 
   return (

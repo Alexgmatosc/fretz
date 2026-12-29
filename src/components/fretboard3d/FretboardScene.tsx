@@ -1,12 +1,12 @@
-import { Suspense, useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { AlertTriangle, Camera, RotateCcw, Sparkles } from 'lucide-react';
 import * as THREE from 'three';
 import {
   createGradientPaletteScratch,
   sampleDifficultyGradient,
-  type RGB,
 } from '../../core/music/DifficultyAnalyzer';
+import { subscribeFrame, wakeFrameScheduler } from '../../store/frameScheduler';
 import { saveUserPreferences } from '../../store/persistence';
 import { getInterpolatedCurrentMs, playbackRef } from '../../store/playbackRef';
 import { useAppStore } from '../../store/useAppStore';
@@ -56,96 +56,158 @@ const CAMERA_OFFSETS: Record<CameraPresetId, readonly [number, number, number]> 
   topdown: [0, 31.0, 0.8],
 };
 
-function rgbCss(c: RGB, alpha?: number): string {
-  return alpha === undefined
-    ? `rgb(${c.r}, ${c.g}, ${c.b})`
-    : `rgba(${c.r}, ${c.g}, ${c.b}, ${alpha.toFixed(3)})`;
+const BACKDROP_VERTEX_SHADER = /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = vec4(position.xy, 0.9999, 1.0);
+}
+`;
+
+const BACKDROP_FRAGMENT_SHADER = /* glsl */ `
+precision mediump float;
+varying vec2 vUv;
+
+uniform vec3 uBaseStart;
+uniform vec3 uBaseEnd;
+uniform vec3 uOrbA;
+uniform vec3 uOrbB;
+uniform vec3 uOrbC;
+uniform float uIntensity;
+uniform float uPhase;
+uniform float uAspect;
+
+// Triangular screen-space dither to eliminate 8-bit gradient banding
+float ditherNoise(vec2 p) {
+  float n = fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+  return (n - 0.5) / 255.0;
 }
 
-function applyDynamicBackdropStyles(
-  container: HTMLDivElement | null,
-  intensity: number,
-  phase: number,
-  palette: ReturnType<typeof createGradientPaletteScratch>,
-): ReturnType<typeof createGradientPaletteScratch> {
-  const p = sampleDifficultyGradient(intensity, palette);
-  if (!container) return p;
-
-  const angle = Math.round(128 + Math.sin(phase * 0.35) * 18);
-  const lightLayer = container.children[0] as HTMLElement | undefined;
-
-  if (lightLayer) {
-    const travel = 12 + intensity * 16;
-    const breath = 6 + intensity * 10;
-
-    // Smoothly drifting volumetric light centers (% of viewport, zero inner box edges!)
-    const ax = (24 + Math.sin(phase * 0.72) * travel).toFixed(1);
-    const ay = (28 + Math.cos(phase * 0.54) * (travel * 0.85)).toFixed(1);
-    const ar = (52 + Math.sin(phase * 1.1) * breath).toFixed(1);
-
-    const bx = (76 + Math.cos(phase * 0.61 + 1.9) * travel).toFixed(1);
-    const by = (72 + Math.sin(phase * 0.83 + 0.8) * (travel * 0.85)).toFixed(1);
-    const br = (54 + Math.cos(phase * 1.35 + 1.1) * breath).toFixed(1);
-
-    const cx = (52 + Math.sin(phase * 0.91 + 3.7) * (travel * 0.95)).toFixed(1);
-    const cy = (46 + Math.cos(phase * 0.67 + 2.4) * (travel * 0.8)).toFixed(1);
-    const cr = (48 + Math.sin(phase * 1.65 + 2.2) * breath).toFixed(1);
-
-    const opA = 0.44 + intensity * 0.24;
-    const opB = 0.38 + intensity * 0.22;
-    const opC = 0.3 + intensity * 0.2;
-
-    lightLayer.style.background = [
-      `radial-gradient(${ar}% ${ar}% at ${ax}% ${ay}%, ${rgbCss(p.orbA, opA)} 0%, ${rgbCss(p.orbA, opA * 0.45)} 34%, ${rgbCss(p.orbA, opA * 0.12)} 62%, transparent 100%)`,
-      `radial-gradient(${br}% ${br}% at ${bx}% ${by}%, ${rgbCss(p.orbB, opB)} 0%, ${rgbCss(p.orbB, opB * 0.42)} 36%, ${rgbCss(p.orbB, opB * 0.1)} 64%, transparent 100%)`,
-      `radial-gradient(${cr}% ${cr}% at ${cx}% ${cy}%, ${rgbCss(p.orbC, opC)} 0%, ${rgbCss(p.orbC, opC * 0.38)} 35%, ${rgbCss(p.orbC, opC * 0.08)} 62%, transparent 100%)`,
-      `linear-gradient(${angle}deg, ${rgbCss(p.baseStart)} 0%, ${rgbCss(p.baseEnd)} 100%)`,
-    ].join(', ');
-  }
-
-  return p;
+float radialOrb(vec2 uv, vec2 center, float radius, float aspect) {
+  vec2 d = (uv - center) * vec2(aspect, 1.0);
+  float dist = length(d) / max(0.08, radius);
+  float falloff = smoothstep(1.0, 0.0, dist);
+  return falloff * falloff;
 }
+
+void main() {
+  // Subtle rotating linear base gradient matching the 4-stop studio palette
+  float ang = 2.234 + sin(uPhase * 0.35) * 0.314;
+  vec2 dir = vec2(cos(ang), sin(ang));
+  float gradT = clamp(dot(vUv - 0.5, dir) + 0.5, 0.0, 1.0);
+  vec3 col = mix(uBaseStart, uBaseEnd, gradT);
+
+  // Smoothly drifting volumetric aurora lights
+  float travel = 0.11 + uIntensity * 0.14;
+  float breath = 0.06 + uIntensity * 0.09;
+
+  vec2 cA = vec2(0.24 + sin(uPhase * 0.72) * travel, 0.72 - cos(uPhase * 0.54) * travel * 0.85);
+  vec2 cB = vec2(0.76 + cos(uPhase * 0.61 + 1.9) * travel, 0.28 - sin(uPhase * 0.83 + 0.8) * travel * 0.85);
+  vec2 cC = vec2(0.52 + sin(uPhase * 0.91 + 3.7) * travel * 0.95, 0.54 - cos(uPhase * 0.67 + 2.4) * travel * 0.8);
+
+  float rA = 0.64 + sin(uPhase * 1.1) * breath;
+  float rB = 0.68 + cos(uPhase * 1.35 + 1.1) * breath;
+  float rC = 0.58 + sin(uPhase * 1.65 + 2.2) * breath;
+
+  float wA = radialOrb(vUv, cA, rA, uAspect) * (0.42 + uIntensity * 0.22);
+  float wB = radialOrb(vUv, cB, rB, uAspect) * (0.36 + uIntensity * 0.20);
+  float wC = radialOrb(vUv, cC, rC, uAspect) * (0.28 + uIntensity * 0.18);
+
+  col = mix(col, uOrbA, clamp(wA, 0.0, 0.75));
+  col = mix(col, uOrbB, clamp(wB, 0.0, 0.72));
+  col = mix(col, uOrbC, clamp(wC, 0.0, 0.65));
+
+  // Soft studio vignette so strings and fret markers stay crisp & high-contrast
+  vec2 vig = (vUv - 0.5) * 1.85;
+  float vigAmt = smoothstep(0.42, 1.38, length(vig));
+  col = mix(col, vec3(0.015, 0.018, 0.03), vigAmt * 0.58);
+
+  col += ditherNoise(gl_FragCoord.xy);
+  gl_FragColor = vec4(max(col, vec3(0.0)), 1.0);
+}
+`;
+
+const BACKDROP_QUAD_GEOMETRY = new THREE.PlaneGeometry(2, 2);
 
 /**
- * Drives the animated multi-layer aurora gradient behind the transparent 3D canvas
- * plus a matching subtle rim light on the guitar, updating DOM styles directly in
- * `useFrame` (zero React re-renders, zero heavy WebGL shaders).
+ * Pure WebGL opaque aurora backdrop driven directly by a lightweight fragment shader
+ * inside the existing `<Canvas>` (0 DOM repaints, 0 CSS blur, 0 alpha composition overhead).
  */
-function DynamicBackdrop({
-  baseColor,
-  enabled,
-  backdropRef,
-}: {
-  baseColor: string;
-  enabled: boolean;
-  backdropRef: RefObject<HTMLDivElement | null>;
-}) {
-  const { gl } = useThree();
+function DynamicBackdrop({ baseColor, enabled }: { baseColor: string; enabled: boolean }) {
+  const { size } = useThree();
   const glowRef = useRef<THREE.PointLight | null>(null);
+  const shaderMatRef = useRef<THREE.ShaderMaterial | null>(null);
   const currentIntensity = useRef(0);
   const phaseRef = useRef(0);
   const paletteScratch = useRef(createGradientPaletteScratch());
 
+  const uniforms = useMemo(() => {
+    const p = sampleDifficultyGradient(0, createGradientPaletteScratch());
+    return {
+      uBaseStart: {
+        value: new THREE.Color(p.baseStart.r / 255, p.baseStart.g / 255, p.baseStart.b / 255),
+      },
+      uBaseEnd: { value: new THREE.Color(p.baseEnd.r / 255, p.baseEnd.g / 255, p.baseEnd.b / 255) },
+      uOrbA: { value: new THREE.Color(p.orbA.r / 255, p.orbA.g / 255, p.orbA.b / 255) },
+      uOrbB: { value: new THREE.Color(p.orbB.r / 255, p.orbB.g / 255, p.orbB.b / 255) },
+      uOrbC: { value: new THREE.Color(p.orbC.r / 255, p.orbC.g / 255, p.orbC.b / 255) },
+      uIntensity: { value: 0 },
+      uPhase: { value: 0 },
+      uAspect: { value: 1.6 },
+    };
+  }, []);
+
   useEffect(() => {
-    gl.setClearAlpha(enabled ? 0 : 1);
-    if (enabled) {
-      const p = applyDynamicBackdropStyles(
-        backdropRef.current,
-        currentIntensity.current,
-        phaseRef.current,
-        paletteScratch.current,
-      );
-      if (glowRef.current) {
-        glowRef.current.color.setRGB(p.orbA.r / 255, p.orbA.g / 255, p.orbA.b / 255);
-        glowRef.current.intensity = 0.35 + currentIntensity.current * 1.15;
-      }
-    } else {
+    const mat = shaderMatRef.current;
+    if (mat) {
+      mat.uniforms.uAspect!.value = size.width / Math.max(1, size.height);
+    }
+  }, [size.width, size.height]);
+
+  useEffect(() => {
+    if (!enabled) {
       currentIntensity.current = 0;
       if (glowRef.current) {
         glowRef.current.intensity = 0;
       }
+      return;
     }
-  }, [enabled, gl, backdropRef]);
+    const p = sampleDifficultyGradient(currentIntensity.current, paletteScratch.current);
+    const mat = shaderMatRef.current;
+    if (mat) {
+      (mat.uniforms.uBaseStart!.value as THREE.Color).setRGB(
+        p.baseStart.r / 255,
+        p.baseStart.g / 255,
+        p.baseStart.b / 255,
+      );
+      (mat.uniforms.uBaseEnd!.value as THREE.Color).setRGB(
+        p.baseEnd.r / 255,
+        p.baseEnd.g / 255,
+        p.baseEnd.b / 255,
+      );
+      (mat.uniforms.uOrbA!.value as THREE.Color).setRGB(
+        p.orbA.r / 255,
+        p.orbA.g / 255,
+        p.orbA.b / 255,
+      );
+      (mat.uniforms.uOrbB!.value as THREE.Color).setRGB(
+        p.orbB.r / 255,
+        p.orbB.g / 255,
+        p.orbB.b / 255,
+      );
+      (mat.uniforms.uOrbC!.value as THREE.Color).setRGB(
+        p.orbC.r / 255,
+        p.orbC.g / 255,
+        p.orbC.b / 255,
+      );
+      mat.uniforms.uIntensity!.value = currentIntensity.current;
+      mat.uniforms.uPhase!.value = phaseRef.current;
+    }
+    if (glowRef.current) {
+      glowRef.current.color.setRGB(p.orbA.r / 255, p.orbA.g / 255, p.orbA.b / 255);
+      glowRef.current.intensity = 0.35 + currentIntensity.current * 1.15;
+    }
+  }, [enabled]);
 
   useFrame((_, delta) => {
     if (!enabled || !playbackRef.dynamicBackgroundEnabled) {
@@ -168,12 +230,37 @@ function DynamicBackdrop({
     const motionSpeed = 0.45 + currentIntensity.current * 2.15;
     phaseRef.current += safeDelta * motionSpeed;
 
-    const p = applyDynamicBackdropStyles(
-      backdropRef.current,
-      currentIntensity.current,
-      phaseRef.current,
-      paletteScratch.current,
-    );
+    const p = sampleDifficultyGradient(currentIntensity.current, paletteScratch.current);
+    const mat = shaderMatRef.current;
+    if (mat) {
+      (mat.uniforms.uBaseStart!.value as THREE.Color).setRGB(
+        p.baseStart.r / 255,
+        p.baseStart.g / 255,
+        p.baseStart.b / 255,
+      );
+      (mat.uniforms.uBaseEnd!.value as THREE.Color).setRGB(
+        p.baseEnd.r / 255,
+        p.baseEnd.g / 255,
+        p.baseEnd.b / 255,
+      );
+      (mat.uniforms.uOrbA!.value as THREE.Color).setRGB(
+        p.orbA.r / 255,
+        p.orbA.g / 255,
+        p.orbA.b / 255,
+      );
+      (mat.uniforms.uOrbB!.value as THREE.Color).setRGB(
+        p.orbB.r / 255,
+        p.orbB.g / 255,
+        p.orbB.b / 255,
+      );
+      (mat.uniforms.uOrbC!.value as THREE.Color).setRGB(
+        p.orbC.r / 255,
+        p.orbC.g / 255,
+        p.orbC.b / 255,
+      );
+      mat.uniforms.uIntensity!.value = currentIntensity.current;
+      mat.uniforms.uPhase!.value = phaseRef.current;
+    }
 
     if (glowRef.current) {
       glowRef.current.color.setRGB(p.orbA.r / 255, p.orbA.g / 255, p.orbA.b / 255);
@@ -185,6 +272,22 @@ function DynamicBackdrop({
     <>
       {!enabled && <color attach="background" args={[baseColor]} />}
       {!enabled && <fog attach="fog" args={[baseColor, 38, 85]} />}
+      <mesh
+        geometry={BACKDROP_QUAD_GEOMETRY}
+        visible={enabled}
+        frustumCulled={false}
+        renderOrder={-1000}
+      >
+        <shaderMaterial
+          ref={shaderMatRef}
+          vertexShader={BACKDROP_VERTEX_SHADER}
+          fragmentShader={BACKDROP_FRAGMENT_SHADER}
+          uniforms={uniforms}
+          depthTest={false}
+          depthWrite={false}
+          toneMapped={false}
+        />
+      </mesh>
       <pointLight
         ref={glowRef}
         position={[12, 16, -6]}
@@ -197,9 +300,9 @@ function DynamicBackdrop({
 }
 
 /**
- * Throttles R3F's `frameloop="demand"` rendering so the laptop stays cool:
- * - While playing: caps at chosen FPS (30 Eco or 60 Normal).
- * - While paused: only renders for ~700ms after any camera/instrument/seek interaction,
+ * Coordinates R3F's `frameloop="demand"` rendering via Fretz's unified frameScheduler:
+ * - While playing: runs at 60 FPS (or native 60/120 Hz when unthrottled) or 30 FPS Eco.
+ * - While paused: only renders for ~900ms after any camera/instrument/seek interaction,
  *   then drops to 0 FPS (0% GPU usage!).
  */
 function ThermalController({
@@ -223,6 +326,7 @@ function ThermalController({
   // Trigger a short render burst whenever UI preset or track changes so lerp settles smoothly
   useEffect(() => {
     burstUntilRef.current = performance.now() + 900;
+    wakeFrameScheduler(950);
     invalidate();
   }, [
     cameraPreset,
@@ -235,29 +339,24 @@ function ThermalController({
   ]);
 
   useEffect(() => {
-    const minFrameMs = 1000 / targetFps;
-    let rafId = 0;
+    // At 60 FPS target, follow native rAF cadence (60 Hz or 120 Hz ProMotion) without software jitter;
+    // at 30 FPS Eco, gate draws to ~33.3 ms for battery savings.
+    const throttleMs = targetFps === 30 ? 1000 / 30 - 1.5 : 0;
     let lastDrawMs = 0;
     let lastKnownSync = playbackRef.lastUpdatedAt;
 
-    const loop = (now: number) => {
-      // Wake up briefly on seek or track load while paused
-      if (playbackRef.lastUpdatedAt !== lastKnownSync) {
-        lastKnownSync = playbackRef.lastUpdatedAt;
-        burstUntilRef.current = now + 450;
+    return subscribeFrame((frame) => {
+      if (frame.lastUpdatedAt !== lastKnownSync) {
+        lastKnownSync = frame.lastUpdatedAt;
+        burstUntilRef.current = frame.now + 450;
       }
 
-      const needsFrame = playbackRef.isPlaying || now < burstUntilRef.current;
-      if (needsFrame && now - lastDrawMs >= minFrameMs - 1.5) {
-        lastDrawMs = now;
+      const needsFrame = frame.isPlaying || frame.now < burstUntilRef.current;
+      if (needsFrame && (throttleMs === 0 || frame.now - lastDrawMs >= throttleMs)) {
+        lastDrawMs = frame.now;
         invalidate();
       }
-
-      rafId = window.requestAnimationFrame(loop);
-    };
-
-    rafId = window.requestAnimationFrame(loop);
-    return () => window.cancelAnimationFrame(rafId);
+    }, 900);
   }, [targetFps, invalidate]);
 
   return null;
@@ -461,7 +560,6 @@ export function FretboardScene({
   const dynamicBgEnabled = useAppStore((s) => s.dynamicBackgroundEnabled);
   const setDynamicBgEnabled = useAppStore((s) => s.setDynamicBackgroundEnabled);
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const backdropContainerRef = useRef<HTMLDivElement | null>(null);
 
   const handleToggleDynamicBg = useCallback(() => {
     const next = !useAppStore.getState().dynamicBackgroundEnabled;
@@ -532,14 +630,14 @@ export function FretboardScene({
 
   return (
     <div className="relative h-full w-full overflow-hidden rounded-2xl border border-white/10 bg-[#141518] shadow-2xl shadow-black/50">
-      {/* Top-left HUD: Track & Instrument Model Selector */}
+      {/* Top-left HUD: Track & Instrument Model Selector (opaque surfaces avoid WebGL backdrop-blur overdraw) */}
       {!compactHud && (
         <div className="absolute top-2.5 left-3 z-10 flex flex-wrap items-center gap-1.5">
-          <span className="rounded-lg border border-white/10 bg-black/60 px-2.5 py-1 text-[11px] font-medium text-neutral-200 backdrop-blur-md">
+          <span className="rounded-lg border border-white/10 bg-[#0d0f14]/82 px-2.5 py-1 text-[11px] font-medium text-neutral-200">
             {trackName} · {stringCount} str
           </span>
 
-          <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-black/60 p-0.5 backdrop-blur-md">
+          <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-[#0d0f14]/82 p-0.5">
             {availableModels.map((item) => {
               const disabledForStrings = Boolean(
                 item.isGlbModel && item.glbStringCount && item.glbStringCount !== stringCount,
@@ -579,10 +677,10 @@ export function FretboardScene({
             aria-pressed={dynamicBgEnabled}
             onClick={handleToggleDynamicBg}
             title="Dynamic background reactive to song difficulty"
-            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-medium backdrop-blur-md transition ${
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-medium transition ${
               dynamicBgEnabled
-                ? 'border-fuchsia-400/50 bg-fuchsia-500/20 text-fuchsia-100'
-                : 'border-white/10 bg-black/60 text-neutral-400 hover:text-neutral-100'
+                ? 'border-fuchsia-400/50 bg-[#24122a]/85 text-fuchsia-100'
+                : 'border-white/10 bg-[#0d0f14]/82 text-neutral-400 hover:text-neutral-100'
             }`}
           >
             <Sparkles className="h-3 w-3" aria-hidden="true" />
@@ -590,7 +688,7 @@ export function FretboardScene({
           </button>
 
           <div
-            className="flex items-center gap-0.5 rounded-lg border border-white/10 bg-black/60 p-0.5 font-mono text-[10px] backdrop-blur-md"
+            className="flex items-center gap-0.5 rounded-lg border border-white/10 bg-[#0d0f14]/82 p-0.5 font-mono text-[10px]"
             title="3D frame rate limit"
           >
             <button
@@ -619,7 +717,7 @@ export function FretboardScene({
             </button>
           </div>
 
-          <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-black/60 p-0.5 backdrop-blur-md">
+          <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-[#0d0f14]/82 p-0.5">
             <Camera className="mx-1.5 h-3.5 w-3.5 text-neutral-400" aria-hidden="true" />
             {CAMERA_PRESETS.map((cam) => {
               const active = cam.id === cameraPreset;
@@ -665,41 +763,12 @@ export function FretboardScene({
         </div>
       ) : (
         <WebGLErrorBoundary onRetry={handleRetry3D}>
-          {dynamicBgEnabled && (
-            <div
-              ref={backdropContainerRef}
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 z-0 overflow-hidden bg-[#071124]"
-            >
-              {/* Single full-bleed multi-gradient light field + heavy blur so edges never clip */}
-              <div
-                className="absolute -inset-[18%] scale-110 blur-[72px] will-change-[background]"
-                style={{
-                  background: [
-                    'radial-gradient(52% 52% at 24% 28%, rgba(14, 165, 233, 0.44) 0%, rgba(14, 165, 233, 0.2) 34%, rgba(14, 165, 233, 0.05) 62%, transparent 100%)',
-                    'radial-gradient(54% 54% at 76% 72%, rgba(20, 184, 166, 0.38) 0%, rgba(20, 184, 166, 0.16) 36%, rgba(20, 184, 166, 0.04) 64%, transparent 100%)',
-                    'radial-gradient(48% 48% at 52% 46%, rgba(79, 70, 229, 0.3) 0%, rgba(79, 70, 229, 0.11) 35%, rgba(79, 70, 229, 0.02) 62%, transparent 100%)',
-                    'linear-gradient(128deg, rgb(7, 17, 36) 0%, rgb(12, 32, 54) 100%)',
-                  ].join(', '),
-                }}
-              />
-              {/* Soft studio vignette to keep strings and fret markers high-contrast */}
-              <div
-                className="absolute inset-0"
-                style={{
-                  background:
-                    'radial-gradient(ellipse at center, transparent 42%, rgba(5, 6, 10, 0.58) 100%)',
-                }}
-              />
-            </div>
-          )}
-
           <Canvas
             key={canvasKey}
             className="relative z-[1]"
             frameloop="demand"
             dpr={1}
-            gl={{ antialias: true, alpha: true, powerPreference: 'low-power' }}
+            gl={{ antialias: true, alpha: false, powerPreference: 'high-performance' }}
             onCreated={({ gl }) => {
               glCanvasRef.current = gl.domElement;
             }}
@@ -710,11 +779,7 @@ export function FretboardScene({
               far: 160,
             }}
           >
-            <DynamicBackdrop
-              baseColor={preset.backdropColor}
-              enabled={dynamicBgEnabled}
-              backdropRef={backdropContainerRef}
-            />
+            <DynamicBackdrop baseColor={preset.backdropColor} enabled={dynamicBgEnabled} />
 
             <ambientLight intensity={1.15} />
             <directionalLight position={[8, 26, 12]} intensity={1.8} />

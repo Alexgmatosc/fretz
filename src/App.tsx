@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { Suspense, lazy, useRef } from 'react';
 import {
   FileMusic,
   Film,
@@ -19,12 +19,17 @@ import { ShortcutsModal } from './components/controls/ShortcutsModal';
 import { TimelineBar } from './components/controls/TimelineBar';
 import { TransportBar } from './components/controls/TransportBar';
 import { TuningDrawer } from './components/controls/TuningDrawer';
-import { VideoExportStudioModal } from './components/export/VideoExportStudioModal';
 import { FretboardScene } from './components/fretboard3d/FretboardScene';
 import { MobileStudioShell } from './components/mobile/MobileStudioShell';
 import { ScrollingTabCanvas } from './components/tab2d/ScrollingTabCanvas';
 import { ACCEPTED_SOUNDFONT_EXTENSIONS } from './core/engine/soundFonts';
 import { ACCEPTED_GP_EXTENSIONS, useFretzStudio } from './hooks/useFretzStudio';
+
+const VideoExportStudioModal = lazy(() =>
+  import('./components/export/VideoExportStudioModal').then((m) => ({
+    default: m.VideoExportStudioModal,
+  })),
+);
 
 export default function App() {
   const alphaTabHostRef = useRef<HTMLDivElement>(null);
@@ -358,20 +363,22 @@ export default function App() {
 
       <ShortcutsModal open={studio.shortcutsOpen} onClose={() => studio.setShortcutsOpen(false)} />
 
-      {!studio.isMobile && (
-        <VideoExportStudioModal
-          open={studio.exportStudioOpen}
-          onClose={() => studio.setExportStudioOpen(false)}
-          stringCount={studio.activeStringCount}
-          tuning={studio.activeTuning}
-          trackName={studio.selectedTrack?.name ?? 'Guitar'}
-          instrumentModel={studio.instrumentModel}
-          onSeekMeasure={studio.handleSeekMeasure}
-          onPlayPause={studio.handlePlayPause}
-          onStop={studio.handleStop}
-          onCaptureAudioStream={studio.handleCaptureAudioStream}
-          onExportAudioRangePcm={studio.handleExportAudioRangePcm}
-        />
+      {!studio.isMobile && studio.exportStudioOpen && (
+        <Suspense fallback={null}>
+          <VideoExportStudioModal
+            open={studio.exportStudioOpen}
+            onClose={() => studio.setExportStudioOpen(false)}
+            stringCount={studio.activeStringCount}
+            tuning={studio.activeTuning}
+            trackName={studio.selectedTrack?.name ?? 'Guitar'}
+            instrumentModel={studio.instrumentModel}
+            onSeekMeasure={studio.handleSeekMeasure}
+            onPlayPause={studio.handlePlayPause}
+            onStop={studio.handleStop}
+            onCaptureAudioStream={studio.handleCaptureAudioStream}
+            onExportAudioRangePcm={studio.handleExportAudioRangePcm}
+          />
+        </Suspense>
       )}
 
       <TuningDrawer

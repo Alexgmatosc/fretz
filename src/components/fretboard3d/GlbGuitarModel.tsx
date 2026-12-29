@@ -20,17 +20,23 @@ const NUT_Y_MID_RAW = 0.01557;
 const NUT_Z_TOP_RAW = 0.06918;
 const NECK_SLOPE_RAD = -0.01864;
 
+function hideStratStaticStringsOnce(scene: THREE.Object3D): void {
+  if (scene.userData.stratStringsHidden) return;
+  scene.traverse((obj) => {
+    // Hide static GLB strings so DynamicStrings provides real-time glow & physical bending
+    const name = obj.name.toLowerCase();
+    if (name.includes('strings_1_3') || name.includes('srtrings_4_6')) {
+      obj.visible = false;
+    }
+  });
+  scene.userData.stratStringsHidden = true;
+}
+
 function StratRedGlb() {
   const { scene } = useGLTF(STRAT_RED_GLB_URL, false, true);
 
   useEffect(() => {
-    scene.traverse((obj) => {
-      // Hide static GLB strings so DynamicStrings provides real-time glow & physical bending
-      const name = obj.name.toLowerCase();
-      if (name.includes('strings_1_3') || name.includes('srtrings_4_6')) {
-        obj.visible = false;
-      }
-    });
+    hideStratStaticStringsOnce(scene);
   }, [scene]);
 
   return (
@@ -158,6 +164,41 @@ function getAcousticTextures(): AcousticTextureSet {
   return cachedAcousticTextures;
 }
 
+function applyAcousticTexturesOnce(scene: THREE.Object3D): void {
+  // Run once per cached GLTF scene to avoid redundant traversals & WebGL shader recompilations
+  if (scene.userData.acousticPolished) return;
+  const textures = getAcousticTextures();
+  scene.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const mat = obj.material;
+    if (!(mat instanceof THREE.MeshStandardMaterial)) return;
+    mat.side = THREE.DoubleSide;
+    if (mat.name === 'Top_SitkaSpruce') {
+      mat.map = textures.spruce;
+      mat.color.set('#ffffff');
+      mat.roughness = 0.28;
+      mat.metalness = 0.02;
+      mat.needsUpdate = true;
+    } else if (mat.name === 'Fretboard_Rosewood') {
+      mat.map = textures.rosewood;
+      mat.color.set('#ffffff');
+      mat.roughness = 0.52;
+      mat.needsUpdate = true;
+    } else if (mat.name === 'Body_Mahogany' || mat.name === 'Neck_SatinMahogany') {
+      mat.map = textures.mahogany;
+      mat.color.set('#ffffff');
+      mat.roughness = mat.name === 'Body_Mahogany' ? 0.28 : 0.44;
+      mat.needsUpdate = true;
+    } else if (mat.name === 'Pickguard_Tortoise') {
+      mat.map = textures.tortoise;
+      mat.color.set('#ffffff');
+      mat.roughness = 0.2;
+      mat.needsUpdate = true;
+    }
+  });
+  scene.userData.acousticPolished = true;
+}
+
 /**
  * Lazy-loaded Meshopt-compressed 3D 6-string Acoustic Guitar model.
  * Pre-leveled and pre-aligned to Fretz coordinates (nut X=0, bridge X=21.5, fretboard Y=0)
@@ -167,35 +208,7 @@ function AcousticGuitarGlb() {
   const { scene } = useGLTF(ACOUSTIC_GUITAR_GLB_URL, false, true);
 
   useEffect(() => {
-    const textures = getAcousticTextures();
-    scene.traverse((obj) => {
-      if (!(obj instanceof THREE.Mesh)) return;
-      const mat = obj.material;
-      if (!(mat instanceof THREE.MeshStandardMaterial)) return;
-      mat.side = THREE.DoubleSide;
-      if (mat.name === 'Top_SitkaSpruce') {
-        mat.map = textures.spruce;
-        mat.color.set('#ffffff');
-        mat.roughness = 0.28;
-        mat.metalness = 0.02;
-        mat.needsUpdate = true;
-      } else if (mat.name === 'Fretboard_Rosewood') {
-        mat.map = textures.rosewood;
-        mat.color.set('#ffffff');
-        mat.roughness = 0.52;
-        mat.needsUpdate = true;
-      } else if (mat.name === 'Body_Mahogany' || mat.name === 'Neck_SatinMahogany') {
-        mat.map = textures.mahogany;
-        mat.color.set('#ffffff');
-        mat.roughness = mat.name === 'Body_Mahogany' ? 0.28 : 0.44;
-        mat.needsUpdate = true;
-      } else if (mat.name === 'Pickguard_Tortoise') {
-        mat.map = textures.tortoise;
-        mat.color.set('#ffffff');
-        mat.roughness = 0.2;
-        mat.needsUpdate = true;
-      }
-    });
+    applyAcousticTexturesOnce(scene);
   }, [scene]);
 
   return (

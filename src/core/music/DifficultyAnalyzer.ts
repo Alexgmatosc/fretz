@@ -292,12 +292,15 @@ export function sampleDifficultyGradient(
   return out;
 }
 
+const BG_COLOR_PALETTE_SCRATCH = createGradientPaletteScratch();
+
 /**
  * Maps a normalized 0..1 difficulty intensity to a deep, high-contrast studio background RGB
  * so guitar strings, frets, and note markers stay crisp at every level.
+ * Uses a static module-level scratch palette for zero per-frame allocations.
  */
 export function sampleDifficultyBgColor(intensity: number, out: RGB): RGB {
-  const palette = sampleDifficultyGradient(intensity, createGradientPaletteScratch());
+  const palette = sampleDifficultyGradient(intensity, BG_COLOR_PALETTE_SCRATCH);
   out.r = palette.baseEnd.r;
   out.g = palette.baseEnd.g;
   out.b = palette.baseEnd.b;

@@ -14,11 +14,18 @@ export default defineConfig({
           groups: [
             {
               name: 'three-vendor',
+              priority: 20,
               test: /[\\/]node_modules[\\/](three|@react-three|troika|three-stdlib)[\\/]/,
             },
             {
               name: 'react-vendor',
+              priority: 20,
               test: /[\\/]node_modules[\\/](react|react-dom|zustand|lucide-react|idb-keyval)[\\/]/,
+            },
+            {
+              name: 'export-studio',
+              priority: 10,
+              test: /[\\/](node_modules[\\/]mp4-muxer|src[\\/](core|components)[\\/]export)[\\/]/,
             },
           ],
         },
