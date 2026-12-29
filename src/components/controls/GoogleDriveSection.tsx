@@ -19,7 +19,7 @@ export function GoogleDriveSection({ onOpenBuffer }: GoogleDriveSectionProps) {
   const [apiKey, setApiKey] = useState(initial.apiKey);
   const [showConfig, setShowConfig] = useState(!initial.folderId);
   const [files, setFiles] = useState<DriveSongFile[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(Boolean(initial.folderId));
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
@@ -58,6 +58,9 @@ export function GoogleDriveSection({ onOpenBuffer }: GoogleDriveSectionProps) {
       .catch((err: unknown) => {
         if (!active) return;
         setError(err instanceof Error ? err.message : 'Unable to sync Google Drive folder.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
       });
 
     return () => {
