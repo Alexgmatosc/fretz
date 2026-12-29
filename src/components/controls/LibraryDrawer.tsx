@@ -16,7 +16,7 @@ import {
 import { ACCEPTED_AUDIO_EXTENSIONS, type AudioSyncState } from '../../core/engine/AudioSyncEngine';
 import type { SavedLoopPreset, SavedSongSummary } from '../../store/persistence';
 import { useAppStore } from '../../store/useAppStore';
-import { GoogleDriveSection } from './GoogleDriveSection';
+import { CloudLibrarySection } from './CloudLibrarySection';
 
 interface LibraryDrawerProps {
   open: boolean;
@@ -108,7 +108,7 @@ export function LibraryDrawer({
         </div>
 
         <div className="flex-1 divide-y divide-white/8 overflow-y-auto">
-          <GoogleDriveSection onOpenBuffer={onLoadBuffer} />
+          <CloudLibrarySection onOpenBuffer={onLoadBuffer} />
 
           {/* Built-in Demo + Recent Songs */}
           <section className="space-y-2.5 px-5 py-4">
