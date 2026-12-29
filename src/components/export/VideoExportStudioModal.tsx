@@ -550,7 +550,8 @@ export function VideoExportStudioModal({
         const t = Math.max(0, Math.min(1, outroElapsed / EXPORT_OUTRO_MS));
         exportAnimRef.current.phase = 'outro';
         exportAnimRef.current.progress = t;
-        overlayOpacity = Math.max(0, 1 - t * t);
+        const inv = 1 - t;
+        overlayOpacity = inv * inv * (3 - 2 * inv);
         progressMs = EXPORT_INTRO_MS + totalMs + outroElapsed;
 
         if (outroElapsed >= EXPORT_OUTRO_MS) {

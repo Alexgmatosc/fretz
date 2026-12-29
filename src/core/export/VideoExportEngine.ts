@@ -18,7 +18,7 @@ export const EXPORT_DIMENSIONS: Record<ExportAspectRatio, ExportDimensions> = {
 };
 
 export const EXPORT_INTRO_MS = 1000;
-export const EXPORT_OUTRO_MS = 1100;
+export const EXPORT_OUTRO_MS = 1000;
 
 export type ExportAnimPhase = 'idle' | 'intro' | 'playing' | 'outro';
 

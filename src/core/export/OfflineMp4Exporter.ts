@@ -353,7 +353,8 @@ export async function renderOfflineMp4Video(
       } else {
         const p = Math.max(0, Math.min(1, (tMs - (introMs + bodyMs)) / Math.max(1, outroMs)));
         params.exportAnimRef.current = { phase: 'outro', progress: p };
-        overlayOpacity = Math.max(0, 1 - p * p);
+        const inv = 1 - p;
+        overlayOpacity = inv * inv * (3 - 2 * inv);
         songTimeMs = endMs;
         isPlayingPhase = false;
         activeNotes = [];

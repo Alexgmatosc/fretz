@@ -17,6 +17,13 @@ import { INSTRUMENT_PRESETS, type InstrumentModelId } from '../fretboard3d/instr
 
 const STUDIO_LANDSCAPE_Y = -0.34;
 const STUDIO_PORTRAIT_Y = -0.94;
+const HERO_FOCUS_X = getFretCenterX(7);
+const HERO_ZOOM_MULT = 1.85;
+
+function easeInOutCubic(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
+}
 
 function localXToWorld(localX: number, diagonalY: number): { x: number; z: number } {
   return {
@@ -55,11 +62,11 @@ function StudioSmartCamera({
 
     let desiredLocalX = currentFocusX.current;
     let desiredZoom = 1.0;
+    const { trackNotes, activeNotes } = playbackRef;
+    const currentMs = getInterpolatedCurrentMs();
 
-    if (!isIntroOrOutro) {
-      const { trackNotes, activeNotes } = playbackRef;
-      const currentMs = getInterpolatedCurrentMs();
-
+    // During playing (and to pre-aim the first target during intro), compute exact fretted bounds
+    if (anim.phase !== 'outro') {
       let minX = Infinity;
       let maxX = -Infinity;
       let count = 0;
@@ -81,7 +88,7 @@ function StudioSmartCamera({
       const n = trackNotes.length;
       if (n > 0) {
         const windowStart = currentMs - 320;
-        const windowEnd = currentMs + 1450;
+        const windowEnd = currentMs + 1650;
         let low = 0;
         let high = n;
         while (low < high) {
@@ -97,16 +104,35 @@ function StudioSmartCamera({
       }
 
       if (count > 0) {
-        const clampedMin = Math.max(getFretCenterX(0), minX);
-        const clampedMax = Math.min(getFretCenterX(20), maxX);
+        const clampedMin = Math.max(getFretCenterX(1), minX);
+        const clampedMax = Math.min(getFretCenterX(21), maxX);
         const midX = (clampedMin + clampedMax) * 0.5;
         const spanX = Math.max(0, clampedMax - clampedMin);
-        desiredLocalX = Math.max(getFretCenterX(2), Math.min(getFretCenterX(17), midX));
-        desiredZoom = spanX > 4.2 ? Math.min(2.15, 1.0 + (spanX - 4.2) * 0.16) : 1.0;
+        desiredLocalX = Math.max(getFretCenterX(2), Math.min(getFretCenterX(18), midX));
+
+        // Strict framing for narrow 9:16 vertical AND 16:9 horizontal so no note ever clips!
+        const comfortableSpan = isVertical ? 2.4 : 4.0;
+        const spanZoom =
+          spanX > comfortableSpan
+            ? 1.0 + (spanX - comfortableSpan) * (isVertical ? 0.24 : 0.17)
+            : 1.0;
+
+        let maxActiveDist = 0;
+        for (let i = 0; i < activeNotes.length; i++) {
+          const note = activeNotes[i]!;
+          if (note.fret <= 0) continue;
+          const d = Math.abs(getFretCenterX(note.fret) - currentFocusX.current);
+          if (d > maxActiveDist) maxActiveDist = d;
+        }
+        const safeHalfAt1x = isVertical ? 1.75 : 2.85;
+        const containmentZoom =
+          maxActiveDist > safeHalfAt1x ? (maxActiveDist / safeHalfAt1x) * 1.12 : 1.0;
+
+        desiredZoom = Math.max(1.0, Math.min(2.85, Math.max(spanZoom, containmentZoom)));
       }
     }
 
-    const zoomRate = desiredZoom > currentSpanZoom.current ? 4.5 : 1.3;
+    const zoomRate = desiredZoom > currentSpanZoom.current ? 6.8 : 1.4;
     currentSpanZoom.current = THREE.MathUtils.lerp(
       currentSpanZoom.current,
       desiredZoom,
@@ -115,24 +141,26 @@ function StudioSmartCamera({
     currentFocusX.current = THREE.MathUtils.lerp(
       currentFocusX.current,
       desiredLocalX,
-      1 - Math.exp(-safeDelta * 2.2),
+      1 - Math.exp(-safeDelta * 2.8),
     );
 
-    // Smooth dedicated intro zoom-in (wide -> playing) and outro zoom-out (playing -> wide)
+    // Perfectly symmetric loopable intro (hero -> playing) & outro (playing -> hero):
+    // frame 0 of intro and last frame of outro share the EXACT same hero pose!
+    let effectiveFocusX = currentFocusX.current;
     let animMultiplier = 1.0;
     if (anim.phase === 'intro') {
-      const t = Math.max(0, Math.min(1, anim.progress));
-      const easeOut = 1 - Math.pow(1 - t, 3);
-      animMultiplier = THREE.MathUtils.lerp(1.58, 1.0, easeOut);
+      const e = easeInOutCubic(anim.progress);
+      effectiveFocusX = THREE.MathUtils.lerp(HERO_FOCUS_X, currentFocusX.current, e);
+      animMultiplier = THREE.MathUtils.lerp(HERO_ZOOM_MULT, 1.0, e);
     } else if (anim.phase === 'outro') {
-      const t = Math.max(0, Math.min(1, anim.progress));
-      const easeInOut = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-      animMultiplier = THREE.MathUtils.lerp(1.0, 1.66, easeInOut);
+      const e = easeInOutCubic(anim.progress);
+      effectiveFocusX = THREE.MathUtils.lerp(currentFocusX.current, HERO_FOCUS_X, e);
+      animMultiplier = THREE.MathUtils.lerp(1.0, HERO_ZOOM_MULT, e);
     }
 
-    const worldFocus = localXToWorld(currentFocusX.current, diagonalY);
+    const worldFocus = localXToWorld(effectiveFocusX, diagonalY);
     const baseScale =
-      (((isVertical ? 1.18 : 0.96) * currentSpanZoom.current) / Math.max(0.55, cameraZoom)) *
+      (((isVertical ? 1.24 : 0.98) * currentSpanZoom.current) / Math.max(0.55, cameraZoom)) *
       animMultiplier;
 
     camera.position.set(
@@ -143,6 +171,80 @@ function StudioSmartCamera({
     lookAtVec.current.set(worldFocus.x, 0, worldFocus.z);
     camera.lookAt(lookAtVec.current);
   });
+
+  return null;
+}
+
+/**
+ * Enhances the studio guitar meshes with max texture anisotropy, crisp shadow casting/receiving,
+ * and glossy lacquer/chrome environment reflections exclusively inside the Video Export Studio,
+ * restoring original material properties cleanly on unmount so practice mode is untouched.
+ */
+function StudioGuitarMaterialPolish({
+  guitarGroupRef,
+}: {
+  guitarGroupRef: MutableRefObject<THREE.Group | null>;
+}) {
+  const { gl } = useThree();
+
+  useEffect(() => {
+    const group = guitarGroupRef.current;
+    if (!group) return;
+
+    const maxAniso = gl.capabilities.getMaxAnisotropy();
+    const savedMaterials = new Map<
+      THREE.MeshStandardMaterial,
+      { envMapIntensity: number; roughness: number }
+    >();
+    const savedTextures = new Map<THREE.Texture, number>();
+
+    const applyPolish = () => {
+      group.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return;
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          if (m instanceof THREE.MeshStandardMaterial && !savedMaterials.has(m)) {
+            savedMaterials.set(m, {
+              envMapIntensity: m.envMapIntensity,
+              roughness: m.roughness,
+            });
+            m.envMapIntensity = Math.max(2.1, m.envMapIntensity * 2.0);
+            m.roughness = Math.max(0.08, m.roughness * 0.82);
+            m.needsUpdate = true;
+
+            const maps = [m.map, m.normalMap, m.roughnessMap, m.metalnessMap];
+            for (const tex of maps) {
+              if (tex && !savedTextures.has(tex)) {
+                savedTextures.set(tex, tex.anisotropy);
+                tex.anisotropy = maxAniso;
+                tex.needsUpdate = true;
+              }
+            }
+          }
+        }
+      });
+    };
+
+    applyPolish();
+    // Re-run once shortly after mount in case Suspense GLB finishes resolving
+    const timer = window.setTimeout(applyPolish, 250);
+
+    return () => {
+      window.clearTimeout(timer);
+      for (const [mat, orig] of savedMaterials.entries()) {
+        mat.envMapIntensity = orig.envMapIntensity;
+        mat.roughness = orig.roughness;
+        mat.needsUpdate = true;
+      }
+      for (const [tex, origAniso] of savedTextures.entries()) {
+        tex.anisotropy = origAniso;
+        tex.needsUpdate = true;
+      }
+    };
+  }, [gl, guitarGroupRef]);
 
   return null;
 }
@@ -371,6 +473,7 @@ export function StudioFretboardStage({
   onCanvasReady,
 }: StudioFretboardStageProps) {
   const orbGroupRef = useRef<THREE.Group | null>(null);
+  const guitarGroupRef = useRef<THREE.Group | null>(null);
   const isVertical = aspectRatio === '9:16';
   const diagonalY = isVertical ? STUDIO_PORTRAIT_Y : STUDIO_LANDSCAPE_Y;
   const effectiveModelId: InstrumentModelId =
@@ -391,14 +494,14 @@ export function StudioFretboardStage({
       <Canvas
         frameloop={isExporting ? 'never' : 'always'}
         shadows
-        dpr={1}
+        dpr={2.5}
         gl={{
           alpha: true,
           antialias: true,
           preserveDrawingBuffer: true,
           powerPreference: 'high-performance',
           toneMapping: THREE.ACESFilmicToneMapping,
-          toneMappingExposure: 1.22,
+          toneMappingExposure: 1.24,
         }}
         onCreated={({ gl }) => {
           gl.setClearColor(0x000000, 0);
@@ -411,28 +514,33 @@ export function StudioFretboardStage({
           far: 160,
         }}
       >
-        {/* Studio-exclusive 4-point cinematic lighting + soft shadow key */}
-        <ambientLight intensity={0.85} />
+        {/* Studio-exclusive 4-point cinematic lighting + crisp 2048px soft shadow key */}
+        <ambientLight intensity={0.78} />
         <hemisphereLight args={['#e2e8f0', '#0f172a', 0.65]} />
         <directionalLight
           position={[9, 26, 12]}
-          intensity={2.15}
+          intensity={2.25}
           castShadow
-          shadow-mapSize-width={1024}
-          shadow-mapSize-height={1024}
-          shadow-bias={-0.0004}
+          shadow-mapSize-width={2048}
+          shadow-mapSize-height={2048}
+          shadow-camera-left={-18}
+          shadow-camera-right={18}
+          shadow-camera-top={14}
+          shadow-camera-bottom={-14}
+          shadow-bias={-0.0003}
         />
-        <pointLight position={[-6, 11, -7]} intensity={1.35} color="#38bdf8" distance={45} />
-        <pointLight position={[22, 10, 9]} intensity={1.4} color="#fde68a" distance={45} />
+        <pointLight position={[-6, 11, -7]} intensity={1.45} color="#38bdf8" distance={45} />
+        <pointLight position={[22, 10, 9]} intensity={1.5} color="#fde68a" distance={45} />
         <spotLight
           position={[8, 18, -10]}
           angle={0.48}
           penumbra={0.8}
-          intensity={1.5}
+          intensity={1.65}
           color="#f8fafc"
         />
 
         <StudioSoftboxEnvironment />
+        <StudioGuitarMaterialPolish guitarGroupRef={guitarGroupRef} />
         <StudioAtmosphereShader />
         <OfflineRenderBridge renderFrameRef={renderFrameRef} />
         <StudioSmartCamera
@@ -443,7 +551,7 @@ export function StudioFretboardStage({
           orbGroupRef={orbGroupRef}
         />
 
-        <group rotation={[0, diagonalY, 0]}>
+        <group ref={guitarGroupRef} rotation={[0, diagonalY, 0]}>
           {useGlbModel ? (
             <Suspense fallback={<NeckMesh stringCount={stringCount} preset={preset} />}>
               <GlbGuitarModel />
