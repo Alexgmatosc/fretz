@@ -134,7 +134,9 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
           const initialTrackIndex = data.tracks[0]?.index ?? 0;
           const initialTrack = data.tracks[0];
           if (initialTrack?.instrument === 'Bass') {
-            setInstrumentModel('fender-pbass');
+            setInstrumentModel(
+              (initialTrack.stringCount ?? 4) === 4 ? 'jazz-bass-glb' : 'fender-pbass',
+            );
           } else if ((initialTrack?.stringCount ?? 6) !== 6) {
             // Fixed 6-string GLB Strat only aligns with 6-string tracks
             setInstrumentModel('ltd-te200');
@@ -544,11 +546,13 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
       setPlaybackTrackData(loaded.notesByTrack[trackIndex] ?? [], loaded.measures);
       const nextTrack = loaded.tracks.find((t) => t.index === trackIndex);
       if (nextTrack?.instrument === 'Bass') {
-        setInstrumentModel('fender-pbass');
+        setInstrumentModel((nextTrack.stringCount ?? 4) === 4 ? 'jazz-bass-glb' : 'fender-pbass');
       } else if ((nextTrack?.stringCount ?? 6) !== 6) {
         setInstrumentModel('ltd-te200');
       } else {
-        setInstrumentModel((prev) => (prev === 'fender-pbass' ? 'strat-red-glb' : prev));
+        setInstrumentModel((prev) =>
+          prev === 'fender-pbass' || prev === 'jazz-bass-glb' ? 'strat-red-glb' : prev,
+        );
       }
     }
     useAppStore.getState().setSelectedTrackIndex(trackIndex);

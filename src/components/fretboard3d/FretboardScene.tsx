@@ -22,6 +22,7 @@ import { getFretCenterX } from './fretboardGeometry';
 import {
   INSTRUMENT_PRESETS,
   INSTRUMENT_PRESET_LIST,
+  resolveEffectiveInstrumentModel,
   type CameraPresetId,
   type InstrumentModelId,
 } from './instrumentPresets';
@@ -514,11 +515,15 @@ export function FretboardScene({
         ? INSTRUMENT_PRESET_LIST.filter((m) => !m.isBassModel)
         : INSTRUMENT_PRESET_LIST;
 
-  // Fixed 6-string GLB model is strictly restricted to 6-string tracks; fall back to parametric neck otherwise
-  const effectiveModelId: InstrumentModelId =
-    instrumentModel === 'strat-red-glb' && stringCount !== 6 ? 'ltd-te200' : instrumentModel;
+  // Fixed-string GLB models (6-str Strat, 4-str Jazz Bass) fall back to parametric neck if stringCount differs
+  const effectiveModelId: InstrumentModelId = resolveEffectiveInstrumentModel(
+    instrumentModel,
+    stringCount,
+  );
   const preset = INSTRUMENT_PRESETS[effectiveModelId];
-  const useGlbModel = Boolean(preset.isGlbModel && stringCount === 6);
+  const useGlbModel = Boolean(
+    preset.isGlbModel && (!preset.glbStringCount || preset.glbStringCount === stringCount),
+  );
   const initialWorld = localXToWorld(
     cameraPreset === 'focus' || cameraPreset === 'pov' ? getFretCenterX(5) : 11.0,
     diagonalY,
@@ -536,7 +541,9 @@ export function FretboardScene({
 
           <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-black/60 p-0.5 backdrop-blur-md">
             {availableModels.map((item) => {
-              const disabledForStrings = Boolean(item.isGlbModel && stringCount !== 6);
+              const disabledForStrings = Boolean(
+                item.isGlbModel && item.glbStringCount && item.glbStringCount !== stringCount,
+              );
               const active = item.id === effectiveModelId;
               return (
                 <button
@@ -546,7 +553,7 @@ export function FretboardScene({
                   aria-pressed={active}
                   title={
                     disabledForStrings
-                      ? `${item.shortLabel} solo soporta 6 cuerdas (usando mástil paramétrico para ${stringCount} cuerdas)`
+                      ? `${item.shortLabel} solo soporta ${item.glbStringCount} cuerdas (usando mástil paramétrico para ${stringCount} cuerdas)`
                       : item.label
                   }
                   onClick={() => onInstrumentModelChange(item.id)}
@@ -731,7 +738,7 @@ export function FretboardScene({
             <group rotation={[0, diagonalY, 0]}>
               {useGlbModel ? (
                 <Suspense fallback={<NeckMesh stringCount={stringCount} preset={preset} />}>
-                  <GlbGuitarModel />
+                  <GlbGuitarModel modelId={effectiveModelId} />
                 </Suspense>
               ) : (
                 <>

@@ -317,7 +317,11 @@ export function MobileSettingsSheet({
               <div className="mb-1.5 text-[11px] font-medium text-neutral-400">3D Instrument</div>
               <div className="grid grid-cols-2 gap-1.5">
                 {availableModels.map((item) => {
-                  const disabledForStrings = Boolean(item.isGlbModel && activeStringCount !== 6);
+                  const disabledForStrings = Boolean(
+                    item.isGlbModel &&
+                    item.glbStringCount &&
+                    item.glbStringCount !== activeStringCount,
+                  );
                   const active = item.id === instrumentModel;
                   return (
                     <button
@@ -326,7 +330,7 @@ export function MobileSettingsSheet({
                       disabled={disabledForStrings}
                       title={
                         disabledForStrings
-                          ? `${item.shortLabel} solo soporta 6 cuerdas`
+                          ? `${item.shortLabel} solo soporta ${item.glbStringCount} cuerdas`
                           : item.label
                       }
                       onClick={() => onInstrumentModelChange(item.id)}

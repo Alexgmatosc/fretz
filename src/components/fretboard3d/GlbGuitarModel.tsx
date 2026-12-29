@@ -1,10 +1,12 @@
 import { useEffect } from 'react';
 import { useGLTF } from '@react-three/drei';
+import type { InstrumentModelId } from './instrumentPresets';
 
 const STRAT_RED_GLB_URL = '/models/strat-red.glb';
+const JAZZ_BASS_GLB_URL = '/models/jazz-bass.glb';
 
 /**
- * Exact mathematically derived alignment constants from the GLB vertex buffers:
+ * Exact mathematically derived alignment constants from the Stratocaster GLB vertex buffers:
  * - Raw nut X = 1.00035, fret 12 X = 0.0194 -> scale = 21.5 / (2 * (1.00035 - 0.0194)) = 10.958
  * - Raw nut Y midpoint = 0.01557, nut top Z = 0.06918
  * - Neck pitch slope along X-Z = 1.068 deg (0.01864 rad)
@@ -16,13 +18,7 @@ const NUT_Y_MID_RAW = 0.01557;
 const NUT_Z_TOP_RAW = 0.06918;
 const NECK_SLOPE_RAD = -0.01864;
 
-/**
- * Lazy-loaded Meshopt-compressed 3D Red Stratocaster model.
- * - Loaded strictly on demand when `instrumentModel === 'strat-red-glb'` (no eager preload).
- * - Uses the cached GLTF scene directly without cloning geometry/materials on every mount
- *   so repeatedly toggling between Red Strat 3D, LTD TE-200, and P-Bass accumulates zero GPU leaks.
- */
-export function GlbGuitarModel() {
+function StratRedGlb() {
   const { scene } = useGLTF(STRAT_RED_GLB_URL, false, true);
 
   useEffect(() => {
@@ -49,4 +45,30 @@ export function GlbGuitarModel() {
       />
     </group>
   );
+}
+
+/**
+ * Lazy-loaded Meshopt-compressed 3D 4-string Jazz Bass model.
+ * Vertices are pre-aligned directly to Fretz's coordinate space during STL→GLB conversion:
+ * - Nut at X = 0, Bridge at X = +21.5, Fretboard surface at Y = 0, Neck center at Z = 0
+ * - Static STL strings stripped so DynamicStrings renders cleanly on all 4 strings.
+ */
+function JazzBassGlb() {
+  const { scene } = useGLTF(JAZZ_BASS_GLB_URL, false, true);
+  return <primitive object={scene} />;
+}
+
+interface GlbGuitarModelProps {
+  modelId?: InstrumentModelId;
+}
+
+/**
+ * Lazy-loaded Meshopt-compressed 3D GLB instrument wrapper.
+ * Only loads the requested model on demand (no eager preload, zero geometry cloning).
+ */
+export function GlbGuitarModel({ modelId = 'strat-red-glb' }: GlbGuitarModelProps) {
+  if (modelId === 'jazz-bass-glb') {
+    return <JazzBassGlb />;
+  }
+  return <StratRedGlb />;
 }

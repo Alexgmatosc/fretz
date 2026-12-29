@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-export type InstrumentModelId = 'strat-red-glb' | 'ltd-te200' | 'fender-pbass';
+export type InstrumentModelId = 'strat-red-glb' | 'ltd-te200' | 'jazz-bass-glb' | 'fender-pbass';
 export type CameraPresetId = 'focus' | 'pov' | 'instrument' | 'topdown';
 
 export interface InstrumentPreset {
@@ -8,6 +8,8 @@ export interface InstrumentPreset {
   label: string;
   shortLabel: string;
   isGlbModel?: boolean;
+  /** Fixed string count supported by a 3D GLB model (e.g., 6 for Strat, 4 for Jazz Bass). */
+  glbStringCount?: number;
   bodyStyle: 'tele-hh' | 'pbass';
   sunburstCenter: string;
   sunburstMid: string;
@@ -39,6 +41,7 @@ export const INSTRUMENT_PRESETS: Record<InstrumentModelId, InstrumentPreset> = {
     label: 'Red Stratocaster (3D GLB)',
     shortLabel: 'Red Strat 3D',
     isGlbModel: true,
+    glbStringCount: 6,
     bodyStyle: 'tele-hh',
     sunburstCenter: '#dc2626',
     sunburstMid: '#991b1b',
@@ -91,6 +94,36 @@ export const INSTRUMENT_PRESETS: Record<InstrumentModelId, InstrumentPreset> = {
     ambientTint: '#f59e0b',
     isBassModel: false,
   },
+  'jazz-bass-glb': {
+    id: 'jazz-bass-glb',
+    label: 'Jazz Bass Midnight Blue (3D GLB)',
+    shortLabel: 'Jazz Bass 3D',
+    isGlbModel: true,
+    glbStringCount: 4,
+    bodyStyle: 'pbass',
+    sunburstCenter: '#1d4ed8',
+    sunburstMid: '#1e3a8a',
+    sunburstEdge: '#0f172a',
+    pickguardColor: '#5c1c14',
+    pickguardBevelColor: '#f1f5f9',
+    fretboardBase: '#3b2316',
+    fretboardGrain: '#22120a',
+    neckBackColor: '#e0b77c',
+    headstockColor: '#e3bb80',
+    headstockSunburst: false,
+    headstockStyle: 'pbass-inline',
+    tunerColor: '#e2e8f0',
+    tunerButtonColor: '#f1f5f9',
+    inlayOffsetZ: 0,
+    inlayColor: '#f8fafc',
+    nutColor: '#f5efe0',
+    woundStringColor: '#cbd5e1',
+    plainStringColor: '#e2e8f0',
+    fretWireColor: '#e5e7eb',
+    backdropColor: '#09111d',
+    ambientTint: '#38bdf8',
+    isBassModel: true,
+  },
   'fender-pbass': {
     id: 'fender-pbass',
     label: 'Fender Precision Bass Sunburst',
@@ -122,6 +155,22 @@ export const INSTRUMENT_PRESETS: Record<InstrumentModelId, InstrumentPreset> = {
 };
 
 export const INSTRUMENT_PRESET_LIST: InstrumentPreset[] = Object.values(INSTRUMENT_PRESETS);
+
+/**
+ * Resolves the effective instrument model for the active track string count.
+ * Fixed-string GLB models (6-str Strat, 4-str Jazz Bass) fall back cleanly to
+ * their parametric counterpart when the track uses a different string count.
+ */
+export function resolveEffectiveInstrumentModel(
+  modelId: InstrumentModelId,
+  stringCount: number,
+): InstrumentModelId {
+  const preset = INSTRUMENT_PRESETS[modelId];
+  if (preset.isGlbModel && preset.glbStringCount && preset.glbStringCount !== stringCount) {
+    return preset.isBassModel ? 'fender-pbass' : 'ltd-te200';
+  }
+  return modelId;
+}
 
 /**
  * Generates a realistic horizontal roasted-jatoba / rosewood fretboard CanvasTexture.

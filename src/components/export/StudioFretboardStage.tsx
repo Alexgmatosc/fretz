@@ -13,7 +13,11 @@ import { NeckMesh } from '../fretboard3d/NeckMesh';
 import { NoteMarkers } from '../fretboard3d/NoteMarkers';
 import { WebGLErrorBoundary } from '../fretboard3d/WebGLErrorBoundary';
 import { getFretCenterX } from '../fretboard3d/fretboardGeometry';
-import { INSTRUMENT_PRESETS, type InstrumentModelId } from '../fretboard3d/instrumentPresets';
+import {
+  INSTRUMENT_PRESETS,
+  resolveEffectiveInstrumentModel,
+  type InstrumentModelId,
+} from '../fretboard3d/instrumentPresets';
 
 const STUDIO_LANDSCAPE_Y = -0.34;
 const STUDIO_PORTRAIT_Y = -0.94;
@@ -479,10 +483,14 @@ export function StudioFretboardStage({
   const guitarGroupRef = useRef<THREE.Group | null>(null);
   const isVertical = aspectRatio === '9:16';
   const diagonalY = isVertical ? STUDIO_PORTRAIT_Y : STUDIO_LANDSCAPE_Y;
-  const effectiveModelId: InstrumentModelId =
-    instrumentModel === 'strat-red-glb' && stringCount !== 6 ? 'ltd-te200' : instrumentModel;
+  const effectiveModelId: InstrumentModelId = resolveEffectiveInstrumentModel(
+    instrumentModel,
+    stringCount,
+  );
   const preset = INSTRUMENT_PRESETS[effectiveModelId];
-  const useGlbModel = Boolean(preset.isGlbModel && stringCount === 6);
+  const useGlbModel = Boolean(
+    preset.isGlbModel && (!preset.glbStringCount || preset.glbStringCount === stringCount),
+  );
 
   useEffect(() => {
     return () => {
@@ -548,7 +556,7 @@ export function StudioFretboardStage({
           <group ref={guitarGroupRef}>
             {useGlbModel ? (
               <Suspense fallback={<NeckMesh stringCount={stringCount} preset={preset} />}>
-                <GlbGuitarModel />
+                <GlbGuitarModel modelId={effectiveModelId} />
               </Suspense>
             ) : (
               <>
