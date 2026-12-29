@@ -21,9 +21,9 @@ import { usePracticeSession } from './modules/trainer/hooks/usePracticeSession';
 import { useTuningAndCapo } from './modules/trainer/hooks/useTuningAndCapo';
 import { useAppStore } from './store/useAppStore';
 
-const VideoExportStudioModal = lazy(() =>
-  import('./components/export/VideoExportStudioModal').then((m) => ({
-    default: m.VideoExportStudioModal,
+const StudioWorkspace = lazy(() =>
+  import('./modules/studio/StudioWorkspace').then((m) => ({
+    default: m.StudioWorkspace,
   })),
 );
 
@@ -218,14 +218,19 @@ function AppShell() {
           )}
 
           {activeModule === 'studio' && (
-            <Suspense fallback={null}>
-              <VideoExportStudioModal
-                open
-                onClose={() => setActiveModule('player')}
+            <Suspense
+              fallback={
+                <div className="flex flex-1 items-center justify-center bg-[#0c0d11] text-xs text-neutral-400">
+                  Loading Video Export Studio...
+                </div>
+              }
+            >
+              <StudioWorkspace
                 stringCount={score.activeStringCount}
                 tuning={score.activeTuning}
                 trackName={score.selectedTrack?.name ?? 'Guitar'}
                 instrumentModel={player.instrumentModel}
+                onExitStudio={() => setActiveModule('player')}
                 onSeekMeasure={score.handleSeekMeasure}
                 onPlayPause={score.handlePlayPause}
                 onStop={score.handleStop}

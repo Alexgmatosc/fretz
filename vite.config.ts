@@ -25,7 +25,7 @@ export default defineConfig({
             {
               name: 'export-studio',
               priority: 10,
-              test: /[\\/](node_modules[\\/]mp4-muxer|src[\\/](core|components)[\\/]export)[\\/]/,
+              test: /[\\/](node_modules[\\/]mp4-muxer|src[\\/](core[\\/]export|components[\\/]export|modules[\\/]studio))[\\/]/,
             },
           ],
         },
