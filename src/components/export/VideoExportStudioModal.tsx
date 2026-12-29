@@ -692,6 +692,7 @@ export function VideoExportStudioModal({
                 tuning={tuning}
                 instrumentModel={instrumentModel}
                 cameraZoom={cameraZoom}
+                isExporting={isExporting}
                 exportAnimRef={exportAnimRef}
                 renderFrameRef={renderFrameRef}
                 onCanvasReady={handleCanvasReady}

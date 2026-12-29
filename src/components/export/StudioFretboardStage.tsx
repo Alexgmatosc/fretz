@@ -159,6 +159,7 @@ const STUDIO_ATMOSPHERE_FRAG = /* glsl */ `
   uniform float uTime;
   uniform float uIntensity;
   uniform vec3 uAccent;
+  uniform vec3 uSecondary;
   varying vec2 vUv;
 
   float hash(vec2 p) {
@@ -166,21 +167,83 @@ const STUDIO_ATMOSPHERE_FRAG = /* glsl */ `
   }
 
   void main() {
-    vec2 center = vec2(0.5 + sin(uTime * 0.35) * 0.08, 0.5 + cos(uTime * 0.28) * 0.06);
-    float d = length((vUv - center) * vec2(1.25, 1.0));
-    float glow = smoothstep(0.9, 0.0, d) * (0.28 + uIntensity * 0.32);
+    // Dual studio spotlights + volumetric diagonal stage beam
+    vec2 keyCenter = vec2(0.46 + sin(uTime * 0.4) * 0.09, 0.48 + cos(uTime * 0.3) * 0.06);
+    float dKey = length((vUv - keyCenter) * vec2(1.15, 0.95));
+    float keyGlow = smoothstep(0.95, 0.0, dKey) * (0.42 + uIntensity * 0.38);
 
-    float sweep = smoothstep(0.35, 0.0, abs(vUv.x - (0.5 + sin(uTime * 0.42) * 0.45) - (vUv.y - 0.5) * 0.55));
-    float sheen = sweep * (0.06 + uIntensity * 0.09);
+    vec2 rimCenter = vec2(0.75 + cos(uTime * 0.33) * 0.08, 0.25 + sin(uTime * 0.27) * 0.07);
+    float dRim = length((vUv - rimCenter) * vec2(1.1, 1.1));
+    float rimGlow = smoothstep(0.85, 0.0, dRim) * (0.28 + uIntensity * 0.35);
+
+    // Sweeping soft studio light shafts
+    float diag = (vUv.x - 0.5) * 0.85 - (vUv.y - 0.5) * 0.6;
+    float beam1 = smoothstep(0.28, 0.0, abs(diag - sin(uTime * 0.55) * 0.32));
+    float beam2 = smoothstep(0.22, 0.0, abs(diag + 0.28 - cos(uTime * 0.4) * 0.22));
+    float beams = (beam1 * 0.16 + beam2 * 0.11) * (0.65 + uIntensity * 0.85);
 
     // Subtle dithering grain eliminates dark H.264/MP4 banding on Reels/TikTok
-    float grain = (hash(vUv * 512.0 + fract(uTime)) - 0.5) * 0.025;
+    float grain = (hash(vUv * 512.0 + fract(uTime)) - 0.5) * 0.022;
 
-    vec3 col = uAccent * (glow + sheen) + grain;
-    float alpha = clamp(glow * 0.72 + sheen * 0.85, 0.0, 0.65);
+    vec3 col = uAccent * (keyGlow + beams) + uSecondary * rimGlow + grain;
+    float alpha = clamp(keyGlow * 0.78 + rimGlow * 0.65 + beams * 0.9, 0.0, 0.82);
     gl_FragColor = vec4(col, alpha);
   }
 `;
+
+/**
+ * Generates a procedural studio softbox PMREM environment map once on mount so the
+ * red Stratocaster lacquer, chrome bridge, tuning pegs, and metallic frets catch
+ * real glossy studio reflections (zero HDRI download, zero per-frame GPU cost).
+ */
+function StudioSoftboxEnvironment() {
+  const { gl } = useThree();
+
+  const envRT = useMemo(() => {
+    const pmrem = new THREE.PMREMGenerator(gl);
+    const envScene = new THREE.Scene();
+    envScene.background = new THREE.Color('#0c1018');
+
+    const panelGeo = new THREE.PlaneGeometry(14, 6);
+    const warmMat = new THREE.MeshBasicMaterial({ color: '#fff3d6', side: THREE.DoubleSide });
+    const coolMat = new THREE.MeshBasicMaterial({ color: '#7dd3fc', side: THREE.DoubleSide });
+    const accentMat = new THREE.MeshBasicMaterial({ color: '#f472b6', side: THREE.DoubleSide });
+
+    // Overhead warm key softbox
+    const topBox = new THREE.Mesh(panelGeo, warmMat);
+    topBox.position.set(0, 12, 2);
+    topBox.rotation.x = Math.PI * 0.5;
+    envScene.add(topBox);
+
+    // Left cool cyan rim strip
+    const leftBox = new THREE.Mesh(panelGeo, coolMat);
+    leftBox.position.set(-14, 5, -4);
+    leftBox.lookAt(0, 0, 0);
+    envScene.add(leftBox);
+
+    // Right warm-magenta rim strip for dramatic guitar body highlights
+    const rightBox = new THREE.Mesh(panelGeo, accentMat);
+    rightBox.position.set(14, 4, 6);
+    rightBox.lookAt(0, 0, 0);
+    envScene.add(rightBox);
+
+    const rt = pmrem.fromScene(envScene, 0.04);
+    pmrem.dispose();
+    panelGeo.dispose();
+    warmMat.dispose();
+    coolMat.dispose();
+    accentMat.dispose();
+    return rt;
+  }, [gl]);
+
+  useEffect(() => {
+    return () => {
+      envRT.dispose();
+    };
+  }, [envRT]);
+
+  return <primitive object={envRT.texture} attach="environment" />;
+}
 
 /**
  * Custom GLSL Studio Atmosphere Shader mounted behind the 3D guitar exclusively
@@ -198,8 +261,9 @@ function StudioAtmosphereShader() {
   const uniforms = useMemo(
     () => ({
       uTime: { value: 0 },
-      uIntensity: { value: 0.2 },
+      uIntensity: { value: 0.25 },
       uAccent: { value: new THREE.Color('#38bdf8') },
+      uSecondary: { value: new THREE.Color('#f43f5e') },
     }),
     [],
   );
@@ -226,9 +290,14 @@ function StudioAtmosphereShader() {
     mat.uniforms.uIntensity!.value = currentIntensity.current;
     const rgb = sampleDifficultyBgColor(currentIntensity.current, rgbScratch.current);
     (mat.uniforms.uAccent!.value as THREE.Color).setRGB(
-      Math.min(1, (rgb.r + 75) / 255),
-      Math.min(1, (rgb.g + 55) / 255),
-      Math.min(1, (rgb.b + 95) / 255),
+      Math.min(1, (rgb.r + 95) / 255),
+      Math.min(1, (rgb.g + 65) / 255),
+      Math.min(1, (rgb.b + 120) / 255),
+    );
+    (mat.uniforms.uSecondary!.value as THREE.Color).setRGB(
+      Math.min(1, 0.55 + currentIntensity.current * 0.45),
+      Math.min(1, 0.2 + (1 - currentIntensity.current) * 0.28),
+      Math.min(1, 0.45 + (1 - currentIntensity.current) * 0.35),
     );
   });
 
@@ -249,31 +318,26 @@ function StudioAtmosphereShader() {
 }
 
 /**
- * Exposes a synchronous `gl.render(scene, camera)` trigger so the offline MP4 renderer
- * can step the 3D scene deterministically frame-by-frame without waiting on real-time playback.
+ * Exposes a single-pass synchronous render trigger so the offline MP4 renderer
+ * steps `useFrame` and renders WebGL ONCE per frame (zero duplicate GPU passes!).
  */
 function OfflineRenderBridge({
   renderFrameRef,
 }: {
   renderFrameRef: MutableRefObject<((deltaSec: number) => void) | null>;
 }) {
-  const { gl, scene, camera, advance } = useThree();
+  const { advance } = useThree();
   const virtualMsRef = useRef(0);
 
   useEffect(() => {
     renderFrameRef.current = (deltaSec: number) => {
       virtualMsRef.current += deltaSec * 1000;
-      try {
-        advance(virtualMsRef.current, false);
-      } catch {
-        // Fallback direct render if R3F advance signature differs
-      }
-      gl.render(scene, camera);
+      advance(virtualMsRef.current, true);
     };
     return () => {
       renderFrameRef.current = null;
     };
-  }, [gl, scene, camera, advance, renderFrameRef]);
+  }, [advance, renderFrameRef]);
 
   return null;
 }
@@ -284,6 +348,7 @@ interface StudioFretboardStageProps {
   tuning: number[];
   instrumentModel: InstrumentModelId;
   cameraZoom: number;
+  isExporting: boolean;
   exportAnimRef: MutableRefObject<ExportAnimState>;
   renderFrameRef: MutableRefObject<((deltaSec: number) => void) | null>;
   onCanvasReady: (canvas: HTMLCanvasElement | null) => void;
@@ -300,6 +365,7 @@ export function StudioFretboardStage({
   tuning,
   instrumentModel,
   cameraZoom,
+  isExporting,
   exportAnimRef,
   renderFrameRef,
   onCanvasReady,
@@ -323,7 +389,7 @@ export function StudioFretboardStage({
   return (
     <WebGLErrorBoundary onRetry={() => {}}>
       <Canvas
-        frameloop="always"
+        frameloop={isExporting ? 'never' : 'always'}
         shadows
         dpr={1}
         gl={{
@@ -332,7 +398,7 @@ export function StudioFretboardStage({
           preserveDrawingBuffer: true,
           powerPreference: 'high-performance',
           toneMapping: THREE.ACESFilmicToneMapping,
-          toneMappingExposure: 1.16,
+          toneMappingExposure: 1.22,
         }}
         onCreated={({ gl }) => {
           gl.setClearColor(0x000000, 0);
@@ -366,6 +432,7 @@ export function StudioFretboardStage({
           color="#f8fafc"
         />
 
+        <StudioSoftboxEnvironment />
         <StudioAtmosphereShader />
         <OfflineRenderBridge renderFrameRef={renderFrameRef} />
         <StudioSmartCamera

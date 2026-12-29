@@ -944,7 +944,7 @@ export class AlphaTabBridge {
 
     try {
       while (!options?.isCancelled?.()) {
-        const chunk = await exporter.render(250);
+        const chunk = await exporter.render(2000);
         if (!chunk || chunk.samples.length === 0) break;
         const copy = new Float32Array(chunk.samples);
         chunks.push(copy);
