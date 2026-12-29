@@ -62,7 +62,10 @@ export function MixerDrawer({
   const activeDspProfile = useAppStore((s) => s.activeDspProfile);
   const audioTelemetry = useAppStore((s) => s.audioTelemetry);
 
-  const isWasmActive = audioEngineActive === 'hybrid-wasm';
+  const isRealEngineActive =
+    audioEngineActive === 'nam-studio' ||
+    audioEngineActive === 'eco-ir' ||
+    audioEngineActive === 'hybrid-wasm';
   const detectedMeta = getDspProfileMeta(detectedDspProfile);
   const activeMeta = getDspProfileMeta(activeDspProfile);
 
@@ -132,7 +135,7 @@ export function MixerDrawer({
               </div>
               <span
                 className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 font-mono text-[10px] font-medium ${
-                  isWasmActive
+                  isRealEngineActive
                     ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/35'
                     : audioEngineStatus === 'initializing'
                       ? 'bg-amber-500/15 text-amber-200 ring-1 ring-amber-500/30'
@@ -141,49 +144,65 @@ export function MixerDrawer({
               >
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${
-                    isWasmActive
+                    isRealEngineActive
                       ? 'bg-emerald-400'
                       : audioEngineStatus === 'initializing'
                         ? 'animate-pulse bg-amber-400'
                         : 'bg-neutral-400'
                   }`}
                 />
-                {isWasmActive
+                {audioEngineActive === 'nam-studio'
                   ? wasmInsertAttached
-                    ? 'WASM Active (Insert)'
-                    : 'WASM Standby'
-                  : audioEngineStatus === 'initializing'
-                    ? 'Initializing'
-                    : audioEngineStatus === 'fallback'
-                      ? 'Native Fallback'
-                      : 'Native SoundFont'}
+                    ? 'NAM Studio Active'
+                    : 'NAM Studio Ready'
+                  : audioEngineActive === 'eco-ir'
+                    ? wasmInsertAttached
+                      ? 'Eco Real IR Active'
+                      : 'Eco Real IR Ready'
+                    : audioEngineStatus === 'initializing'
+                      ? 'Initializing'
+                      : audioEngineStatus === 'fallback'
+                        ? 'Native Fallback'
+                        : 'Native SoundFont'}
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-[#111215] p-1">
+            <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#111215] p-1">
               <button
                 type="button"
-                aria-pressed={audioEnginePreferred === 'hybrid-wasm'}
-                onClick={() => onAudioEngineModeChange('hybrid-wasm')}
-                className={`rounded-md px-2.5 py-1.5 text-[11px] font-semibold transition ${
-                  audioEnginePreferred === 'hybrid-wasm'
+                aria-pressed={audioEnginePreferred === 'nam-studio'}
+                onClick={() => onAudioEngineModeChange('nam-studio')}
+                className={`rounded-md px-2 py-1.5 text-[11px] font-semibold transition ${
+                  audioEnginePreferred === 'nam-studio'
                     ? 'bg-[#3b82f6] text-white shadow-sm'
                     : 'text-neutral-400 hover:text-white'
                 }`}
               >
-                Hybrid WASM DSP
+                NAM Studio
+              </button>
+              <button
+                type="button"
+                aria-pressed={audioEnginePreferred === 'eco-ir'}
+                onClick={() => onAudioEngineModeChange('eco-ir')}
+                className={`rounded-md px-2 py-1.5 text-[11px] font-semibold transition ${
+                  audioEnginePreferred === 'eco-ir'
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'text-neutral-400 hover:text-white'
+                }`}
+              >
+                Eco IR
               </button>
               <button
                 type="button"
                 aria-pressed={audioEnginePreferred === 'native-fallback'}
                 onClick={() => onAudioEngineModeChange('native-fallback')}
-                className={`rounded-md px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                className={`rounded-md px-2 py-1.5 text-[11px] font-semibold transition ${
                   audioEnginePreferred === 'native-fallback'
                     ? 'bg-[#2a2f38] text-white shadow-sm'
                     : 'text-neutral-400 hover:text-white'
                 }`}
               >
-                Native SoundFont
+                SoundFont
               </button>
             </div>
 
@@ -225,25 +244,37 @@ export function MixerDrawer({
               <p className="text-[10px] text-neutral-500">{activeMeta.description}</p>
             </div>
 
-            {isWasmActive && (
-              <div className="grid grid-cols-3 gap-1.5">
-                <div className="rounded-md border border-white/6 bg-[#111215] px-2 py-1.5 text-center">
-                  <div className="font-mono text-[10px] font-semibold text-white tabular-nums">
-                    {audioTelemetry.estimatedLatencyMs.toFixed(1)} ms
+            {isRealEngineActive && (
+              <div className="space-y-1.5">
+                {audioTelemetry.ampModelName && (
+                  <div className="flex items-center justify-between rounded-md border border-white/6 bg-[#111215] px-2.5 py-1.5 text-[10px]">
+                    <span className="truncate font-medium text-neutral-200">
+                      {audioTelemetry.ampModelName}
+                    </span>
+                    <span className="ml-2 shrink-0 font-mono text-neutral-400">
+                      {audioTelemetry.irName}
+                    </span>
                   </div>
-                  <div className="text-[9px] text-neutral-500 uppercase">Latency</div>
-                </div>
-                <div className="rounded-md border border-white/6 bg-[#111215] px-2 py-1.5 text-center">
-                  <div className="font-mono text-[10px] font-semibold text-white tabular-nums">
-                    {Math.round(audioTelemetry.sampleMemoryBytes / 1024)} KB
+                )}
+                <div className="grid grid-cols-3 gap-1.5">
+                  <div className="rounded-md border border-white/6 bg-[#111215] px-2 py-1.5 text-center">
+                    <div className="font-mono text-[10px] font-semibold text-white tabular-nums">
+                      {audioTelemetry.estimatedLatencyMs.toFixed(1)} ms
+                    </div>
+                    <div className="text-[9px] text-neutral-500 uppercase">Latency</div>
                   </div>
-                  <div className="text-[9px] text-neutral-500 uppercase">Sample RAM</div>
-                </div>
-                <div className="rounded-md border border-white/6 bg-[#111215] px-2 py-1.5 text-center">
-                  <div className="font-mono text-[10px] font-semibold text-white tabular-nums">
-                    {audioTelemetry.activeVoices} / {audioTelemetry.cachedSampleSlots}
+                  <div className="rounded-md border border-white/6 bg-[#111215] px-2 py-1.5 text-center">
+                    <div className="font-mono text-[10px] font-semibold text-white tabular-nums">
+                      {(audioTelemetry.sampleMemoryBytes / (1024 * 1024)).toFixed(1)} MB
+                    </div>
+                    <div className="text-[9px] text-neutral-500 uppercase">DI Cache</div>
                   </div>
-                  <div className="text-[9px] text-neutral-500 uppercase">Voices/Slots</div>
+                  <div className="rounded-md border border-white/6 bg-[#111215] px-2 py-1.5 text-center">
+                    <div className="font-mono text-[10px] font-semibold text-white tabular-nums">
+                      {audioTelemetry.activeVoices} / {audioTelemetry.cachedSampleSlots}
+                    </div>
+                    <div className="text-[9px] text-neutral-500 uppercase">Voices/DI</div>
+                  </div>
                 </div>
               </div>
             )}

@@ -1,7 +1,7 @@
 import type { IAudioSynthEngine } from '../engine/contracts';
 import type { NoteEvent, TrackInfo } from '../engine/types';
 
-export type AudioEngineMode = 'hybrid-wasm' | 'native-fallback';
+export type AudioEngineMode = 'nam-studio' | 'eco-ir' | 'hybrid-wasm' | 'native-fallback';
 
 export type AudioEngineStatus = 'initializing' | 'ready' | 'fallback' | 'disabled';
 
@@ -99,7 +99,8 @@ export interface AudioEngineTelemetry {
   wasmHeapBytes: number;
   estimatedLatencyMs: number;
   sampleRate: number;
-  irName: ImpulseResponseId;
+  irName: ImpulseResponseId | string;
+  ampModelName?: string;
 }
 
 export interface AudioEngineSnapshot {
@@ -126,5 +127,12 @@ export interface IAudioEngine extends IAudioSynthEngine {
   setMasterVolume(volume: number): void;
   allNotesOff(): void;
   syncActiveNotes(activeNotes: NoteEvent[], isPlaying: boolean): void;
+  scheduleTrackNotes?(
+    trackNotes: ReadonlyArray<NoteEvent>,
+    currentMs: number,
+    playbackSpeed: number,
+    isPlaying: boolean,
+  ): void;
+  prefetchTrackNotes?(trackNotes: ReadonlyArray<NoteEvent>): Promise<void>;
   getTelemetry(): AudioEngineTelemetry;
 }

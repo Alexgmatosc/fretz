@@ -6,6 +6,7 @@ import {
   detectAudioCapabilities,
   type HybridWasmAudioEngineOptions,
 } from './HybridWasmAudioEngine';
+import { RealGuitarAudioEngine } from './RealGuitarAudioEngine';
 import type {
   AudioCapabilities,
   AudioEngineMode,
@@ -19,12 +20,21 @@ import type {
 
 export interface AudioEngineManagerOptions {
   preferredMode?: AudioEngineMode;
+  isMobile?: boolean;
   hybridOptions?: Omit<HybridWasmAudioEngineOptions, 'onFatalError' | 'onTelemetry'>;
   /** Optional custom factory for injecting mock hybrid engines in unit tests */
   createHybridEngine?: (callbacks: {
     onFatalError: (reason: string) => void;
     onTelemetry: (telemetry: AudioEngineTelemetry) => void;
   }) => IAudioEngine;
+  /** Optional custom factory for injecting mock NAM/Eco engines in unit tests */
+  createRealGuitarEngine?: (
+    backend: 'nam-studio' | 'eco-ir',
+    callbacks: {
+      onFatalError: (reason: string) => void;
+      onTelemetry: (telemetry: AudioEngineTelemetry) => void;
+    },
+  ) => IAudioEngine;
   /** Optional custom factory for injecting mock fallback synths in unit tests */
   createFallbackSynth?: () => FallbackSynth;
   /** Optional capability probe override for unit tests */
@@ -84,7 +94,7 @@ export class AudioEngineManager implements IAudioEngine {
   public async init(): Promise<void> {
     if (this.disposed) return;
 
-    if (this.preferredMode !== 'hybrid-wasm') {
+    if (this.preferredMode === 'native-fallback') {
       this.activeMode = 'native-fallback';
       this.status = 'ready';
       this.fallbackReason = null;
@@ -92,7 +102,93 @@ export class AudioEngineManager implements IAudioEngine {
       return;
     }
 
+    if (this.preferredMode === 'nam-studio' || this.preferredMode === 'eco-ir') {
+      await this.startRealGuitarEngine(this.preferredMode);
+      return;
+    }
+
     await this.startHybridEngine();
+  }
+
+  private async startRealGuitarEngine(requestedBackend: 'nam-studio' | 'eco-ir'): Promise<void> {
+    this.capabilities = this.detectCaps();
+    if (!this.capabilities.hasAudioContext) {
+      this.triggerFallback(this.capabilities.reason ?? 'Web Audio API is unavailable.');
+      return;
+    }
+
+    this.status = 'initializing';
+    this.fallbackReason = null;
+    this.emit();
+
+    const backendsToTry: Array<'nam-studio' | 'eco-ir'> =
+      requestedBackend === 'nam-studio'
+        ? this.capabilities.supported
+          ? ['nam-studio', 'eco-ir']
+          : ['eco-ir']
+        : ['eco-ir'];
+
+    let lastError = 'Unable to initialize Real Guitar DI engine.';
+
+    for (const backend of backendsToTry) {
+      const callbacks = {
+        onFatalError: (reason: string) => {
+          if (this.disposed) return;
+          this.triggerFallback(reason);
+        },
+        onTelemetry: (telemetry: AudioEngineTelemetry) => {
+          if (this.disposed || this.activeMode !== backend) return;
+          this.telemetry = telemetry;
+          this.emit();
+        },
+      };
+
+      const engine = this.options.createRealGuitarEngine
+        ? this.options.createRealGuitarEngine(backend, callbacks)
+        : new RealGuitarAudioEngine({
+            backend,
+            isMobile: this.options.isMobile ?? this.options.hybridOptions?.isMobile,
+            ...callbacks,
+          });
+
+      try {
+        await engine.init();
+        if (this.disposed) {
+          engine.dispose();
+          return;
+        }
+
+        if (this.hybridEngine) {
+          this.hybridEngine.dispose();
+        }
+        this.hybridEngine = engine;
+        this.hybridEngine.setTranspose(this.transposeSemitones);
+        this.hybridEngine.setMasterVolume(this.masterVolume);
+        this.hybridEngine.setTrackContext(this.currentTrack);
+        this.hybridEngine.setDspProfileOverride(this.profileOverride);
+        this.hybridEngine.setEnabled(!this.fallbackSynthEnabled);
+
+        this.activeMode = backend;
+        this.status = 'ready';
+        this.fallbackReason =
+          backend !== requestedBackend
+            ? `NAM WASM unavailable (${lastError}); switched to Eco Real IR mode.`
+            : null;
+        this.telemetry = this.hybridEngine.getTelemetry();
+        this.emit();
+        return;
+      } catch (error) {
+        try {
+          engine.dispose();
+        } catch {
+          // Ignore cleanup errors
+        }
+        lastError =
+          error instanceof Error ? error.message : `Failed to initialize ${backend} engine.`;
+      }
+    }
+
+    this.triggerFallback(lastError);
   }
 
   public async setInsertContext(ctx: AudioContext | null): Promise<void> {
@@ -221,6 +317,11 @@ export class AudioEngineManager implements IAudioEngine {
       return;
     }
 
+    if (mode === 'nam-studio' || mode === 'eco-ir') {
+      await this.startRealGuitarEngine(mode);
+      return;
+    }
+
     await this.startHybridEngine();
   }
 
@@ -228,13 +329,13 @@ export class AudioEngineManager implements IAudioEngine {
     this.fallbackSynthEnabled = enabled;
     this.fallbackSynth.setEnabled(enabled);
     if (this.hybridEngine) {
-      this.hybridEngine.setEnabled(!enabled && this.activeMode === 'hybrid-wasm');
+      this.hybridEngine.setEnabled(!enabled && this.activeMode !== 'native-fallback');
     }
     this.emit();
   }
 
   public setEnabled(enabled: boolean): void {
-    if (this.activeMode === 'hybrid-wasm' && this.hybridEngine) {
+    if (this.activeMode !== 'native-fallback' && this.hybridEngine) {
       this.hybridEngine.setEnabled(enabled);
     } else {
       this.fallbackSynth.setEnabled(enabled);
@@ -242,7 +343,7 @@ export class AudioEngineManager implements IAudioEngine {
   }
 
   public isEnabled(): boolean {
-    return this.activeMode === 'hybrid-wasm'
+    return this.activeMode !== 'native-fallback'
       ? Boolean(this.hybridEngine?.isEnabled())
       : this.fallbackSynthEnabled;
   }
@@ -287,13 +388,31 @@ export class AudioEngineManager implements IAudioEngine {
       return;
     }
 
-    if (this.activeMode === 'hybrid-wasm' && this.hybridEngine) {
+    if (this.activeMode !== 'native-fallback' && this.hybridEngine) {
       this.hybridEngine.syncActiveNotes(activeNotes, isPlaying);
     }
   }
 
+  public scheduleTrackNotes(
+    trackNotes: ReadonlyArray<NoteEvent>,
+    currentMs: number,
+    playbackSpeed: number,
+    isPlaying: boolean,
+  ): void {
+    if (this.fallbackSynthEnabled) return;
+    if (this.activeMode !== 'native-fallback' && this.hybridEngine?.scheduleTrackNotes) {
+      this.hybridEngine.scheduleTrackNotes(trackNotes, currentMs, playbackSpeed, isPlaying);
+    }
+  }
+
+  public async prefetchTrackNotes(trackNotes: ReadonlyArray<NoteEvent>): Promise<void> {
+    if (this.activeMode !== 'native-fallback' && this.hybridEngine?.prefetchTrackNotes) {
+      await this.hybridEngine.prefetchTrackNotes(trackNotes);
+    }
+  }
+
   public getTelemetry(): AudioEngineTelemetry {
-    if (this.activeMode === 'hybrid-wasm' && this.hybridEngine) {
+    if (this.activeMode !== 'native-fallback' && this.hybridEngine) {
       return this.hybridEngine.getTelemetry();
     }
     return { ...this.telemetry };

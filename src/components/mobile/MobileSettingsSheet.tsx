@@ -390,9 +390,11 @@ export function MobileSettingsSheet({
                 <span className="font-mono text-[11px]">
                   {fallbackSynthEnabled
                     ? 'Mobile Fallback'
-                    : audioEngineActive === 'hybrid-wasm'
-                      ? 'WASM DSP + SF3'
-                      : 'SoundFont (SF3)'}
+                    : audioEngineActive === 'nam-studio'
+                      ? 'NAM Studio + DI'
+                      : audioEngineActive === 'eco-ir'
+                        ? 'Eco Real IR + DI'
+                        : 'SoundFont (SF3)'}
                 </span>
               </button>
 
