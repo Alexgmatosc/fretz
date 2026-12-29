@@ -62,6 +62,7 @@ export interface IScoreEngine {
   playPause(): void;
   stop(): void;
   selectTrack(trackIndex: number): void;
+  seekToMs(timeMs: number): void;
   seekToMeasure(measureIndex: number): void;
   setPlaybackSpeed(speed: number): void;
   setMasterVolume(volume: number): void;

@@ -1,5 +1,7 @@
 import { Suspense, lazy, useRef } from 'react';
 import {
+  Eye,
+  EyeOff,
   FileMusic,
   Film,
   Guitar,
@@ -24,6 +26,7 @@ import { MobileStudioShell } from './components/mobile/MobileStudioShell';
 import { ScrollingTabCanvas } from './components/tab2d/ScrollingTabCanvas';
 import { ACCEPTED_SOUNDFONT_EXTENSIONS } from './core/engine/soundFonts';
 import { ACCEPTED_GP_EXTENSIONS, useFretzStudio } from './hooks/useFretzStudio';
+import { useAppStore } from './store/useAppStore';
 
 const VideoExportStudioModal = lazy(() =>
   import('./components/export/VideoExportStudioModal').then((m) => ({
@@ -121,8 +124,8 @@ export default function App() {
         />
       ) : (
         <>
-          {/* Sleek 44px Top Studio Bar (hidden in Fullscreen Practice Mode) */}
-          {!studio.practiceMode && (
+          {/* Sleek 44px Top Studio Bar (stays visible in fullscreen unless UI is explicitly hidden) */}
+          {!studio.uiHidden && (
             <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-white/8 bg-[#16181c] px-3.5">
               <div className="flex min-w-0 items-center gap-3">
                 <div className="flex items-center gap-2">
@@ -214,25 +217,40 @@ export default function App() {
 
                 <button
                   type="button"
-                  onClick={studio.handleTogglePracticeMode}
-                  title="Fullscreen practice mode (F)"
-                  aria-label="Enter practice mode"
+                  onClick={studio.handleToggleUiHidden}
+                  title="Hide UI (H)"
+                  aria-label="Hide interface"
                   className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-white/8 bg-[#111215] text-neutral-400 transition hover:bg-[#1d2026] hover:text-white"
                 >
-                  <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={studio.handleTogglePracticeMode}
+                  title={studio.practiceMode ? 'Exit fullscreen (F)' : 'Fullscreen (F)'}
+                  aria-label={studio.practiceMode ? 'Exit fullscreen' : 'Enter fullscreen'}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-white/8 bg-[#111215] text-neutral-400 transition hover:bg-[#1d2026] hover:text-white"
+                >
+                  {studio.practiceMode ? (
+                    <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : (
+                    <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
                 </button>
               </div>
             </header>
           )}
 
-          {studio.practiceMode && (
+          {studio.uiHidden && (
             <button
               type="button"
-              onClick={studio.handleTogglePracticeMode}
-              className="fixed top-3 right-3 z-40 inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-[#16181c]/90 px-3 py-1.5 text-xs font-medium text-neutral-100 shadow-lg backdrop-blur-md hover:bg-[#1d2026]"
+              onClick={studio.handleToggleUiHidden}
+              title="Show UI (H)"
+              className="fixed top-3 right-3 z-40 inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#0d0f14]/88 px-3 py-1.5 text-xs font-medium text-neutral-100 shadow-lg hover:bg-[#1d2026]"
             >
-              <Minimize2 className="h-3.5 w-3.5 text-neutral-300" aria-hidden="true" />
-              <span>Exit Practice (F)</span>
+              <Eye className="h-3.5 w-3.5 text-blue-300" aria-hidden="true" />
+              <span>Show UI (H)</span>
             </button>
           )}
 
@@ -255,6 +273,18 @@ export default function App() {
               <ScrollingTabCanvas
                 stringCount={studio.activeStringCount}
                 tuning={studio.activeTuning}
+                onSeekMs={studio.handleSeekMs}
+                onShiftClickMeasure={(measureIdx) => {
+                  const loopStart = useAppStore.getState().loopStartMeasure;
+                  if (loopStart === null) {
+                    studio.handleSetLoopRange(measureIdx, measureIdx);
+                  } else {
+                    studio.handleSetLoopRange(
+                      Math.min(loopStart, measureIdx),
+                      Math.max(loopStart, measureIdx),
+                    );
+                  }
+                }}
               />
             ) : (
               <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-white/8 bg-[#16181c] px-4 py-3">
@@ -318,27 +348,29 @@ export default function App() {
             </div>
           </main>
 
-          <footer className="shrink-0 border-t border-white/8 bg-[#16181c]">
-            {studio.metadata && !studio.practiceMode && (
-              <TimelineBar
-                onSeekMeasure={studio.handleSeekMeasure}
-                onSetLoopRange={studio.handleSetLoopRange}
-              />
-            )}
+          {!studio.uiHidden && (
+            <footer className="shrink-0 border-t border-white/8 bg-[#16181c]">
+              {studio.metadata && (
+                <TimelineBar
+                  onSeekMeasure={studio.handleSeekMeasure}
+                  onSetLoopRange={studio.handleSetLoopRange}
+                />
+              )}
 
-            <TransportBar
-              disabled={!studio.canPlay}
-              hasExternalAudio={studio.audioSyncState.enabled}
-              onPlayPause={studio.handlePlayPause}
-              onStop={studio.handleStop}
-              onToggleLoop={studio.handleToggleLoop}
-              onSpeedChange={studio.handleSpeedChange}
-              onMetronomeToggle={studio.handleMetronomeToggle}
-              onCountInToggle={studio.handleCountInToggle}
-              onSpeedTrainerToggle={studio.handleSpeedTrainerToggle}
-              onOpenLibrary={studio.openLibraryDrawer}
-            />
-          </footer>
+              <TransportBar
+                disabled={!studio.canPlay}
+                hasExternalAudio={studio.audioSyncState.enabled}
+                onPlayPause={studio.handlePlayPause}
+                onStop={studio.handleStop}
+                onToggleLoop={studio.handleToggleLoop}
+                onSpeedChange={studio.handleSpeedChange}
+                onMetronomeToggle={studio.handleMetronomeToggle}
+                onCountInToggle={studio.handleCountInToggle}
+                onSpeedTrainerToggle={studio.handleSpeedTrainerToggle}
+                onOpenLibrary={studio.openLibraryDrawer}
+              />
+            </footer>
+          )}
         </>
       )}
 

@@ -68,6 +68,7 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     typeof window !== 'undefined' && window.innerWidth < 768 ? 30 : 60,
   );
   const [practiceMode, setPracticeMode] = useState(false);
+  const [uiHidden, setUiHidden] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [exportStudioOpen, setExportStudioOpen] = useState(false);
 
@@ -276,16 +277,59 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     void saveUserPreferences({ targetFps: fps });
   }, []);
 
-  const handleTogglePracticeMode = useCallback(() => {
-    setPracticeMode((prev) => {
-      const next = !prev;
-      if (next && document.documentElement.requestFullscreen && !document.fullscreenElement) {
-        void document.documentElement.requestFullscreen().catch(() => {});
-      } else if (!next && document.fullscreenElement) {
-        void document.exitFullscreen().catch(() => {});
+  // Keep fullscreen state strictly in sync when user exits via Esc or OS controls
+  useEffect(() => {
+    const syncFullscreen = () => {
+      setPracticeMode(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullscreen);
+    };
+  }, []);
+
+  // Keyboard shortcut `H` toggles Hide UI (Zen) mode without interfering with text inputs
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
       }
-      return next;
-    });
+      if (e.key === 'h' || e.key === 'H') {
+        e.preventDefault();
+        setUiHidden((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const handleTogglePracticeMode = useCallback(() => {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {
+        setPracticeMode(false);
+      });
+    } else if (document.documentElement.requestFullscreen) {
+      void document.documentElement
+        .requestFullscreen()
+        .then(() => setPracticeMode(true))
+        .catch(() => {
+          setPracticeMode((prev) => !prev);
+        });
+    } else {
+      setPracticeMode((prev) => !prev);
+    }
+  }, []);
+
+  const handleToggleUiHidden = useCallback(() => {
+    setUiHidden((prev) => !prev);
   }, []);
 
   const handleSelectBuiltInSoundFont = useCallback((soundFontId: string) => {
@@ -726,8 +770,24 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     bridgeRef.current?.seekToMeasure(measureIndex);
     const measure = useAppStore.getState().measures[measureIndex];
     if (measure) {
+      playbackRef.currentMs = measure.startMs;
+      playbackRef.currentMeasure = measureIndex;
+      playbackRef.lastSyncPerfMs = performance.now();
+      playbackRef.lastUpdatedAt = playbackRef.lastSyncPerfMs;
+      wakeFrameScheduler(450);
       audioSyncRef.current?.syncToSongMs(measure.startMs, playbackRef.isPlaying, true);
     }
+  }, []);
+
+  const handleSeekMs = useCallback((timeMs: number) => {
+    const endMs = playbackRef.endMs || 0;
+    const clamped = Math.max(0, endMs > 0 ? Math.min(endMs, timeMs) : timeMs);
+    playbackRef.currentMs = clamped;
+    playbackRef.lastSyncPerfMs = performance.now();
+    playbackRef.lastUpdatedAt = playbackRef.lastSyncPerfMs;
+    wakeFrameScheduler(450);
+    bridgeRef.current?.seekToMs(clamped);
+    audioSyncRef.current?.syncToSongMs(clamped, playbackRef.isPlaying, true);
   }, []);
 
   const handlePlayPause = useCallback(() => {
@@ -820,6 +880,7 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     cameraPreset,
     targetFps,
     practiceMode,
+    uiHidden,
     shortcutsOpen,
     setShortcutsOpen,
     exportStudioOpen,
@@ -853,6 +914,7 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     handleCameraPresetChange,
     handleTargetFpsChange,
     handleTogglePracticeMode,
+    handleToggleUiHidden,
     handleSelectBuiltInSoundFont,
     handleLoadCustomSoundFont,
     handleResetSoundFontLayers,
@@ -885,6 +947,7 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     handleLoadDemo,
     handleSpeedTrainerToggle,
     handleSeekMeasure,
+    handleSeekMs,
     handlePlayPause,
     handleToggleFallbackSynth,
     handleStop,

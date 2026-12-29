@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import type { MeasureInfo, NoteEvent } from '../../core/engine/types';
+import { findMeasureAtMs } from '../../core/engine/PlaybackClock';
 import { getStringLabels } from '../../core/music/TuningHelper';
 import { subscribeFrame, wakeFrameScheduler } from '../../store/frameScheduler';
 import { getInterpolatedCurrentMs, playbackRef } from '../../store/playbackRef';
+import { useAppStore } from '../../store/useAppStore';
 
 interface ScrollingTabCanvasProps {
   stringCount: number;
@@ -12,6 +14,10 @@ interface ScrollingTabCanvasProps {
   transparent?: boolean;
   /** Optional ref populated with a synchronous draw trigger for deterministic offline MP4 export. */
   renderNowRef?: MutableRefObject<((songMs?: number) => void) | null>;
+  /** Enables direct drag / wheel scrubbing across the 2D tab to navigate measures smoothly. */
+  onSeekMs?: (timeMs: number) => void;
+  /** Optional Shift+Click handler on the 2D tab to set A–B clip boundaries directly. */
+  onShiftClickMeasure?: (measureIndex: number) => void;
 }
 
 const PIXELS_PER_SECOND = 210;
@@ -61,6 +67,13 @@ function getUnifiedNoteColor(note: NoteEvent): string {
   return '#fbbf24'; // Rich golden-amber fretted note
 }
 
+function formatShortTime(ms: number): string {
+  const totalSec = Math.floor(Math.max(0, ms) / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
 /**
  * Ultra-fluid 60/120 FPS horizontal scrolling tablature with unified colors
  * and crisp graphical Guitar Pro techniques:
@@ -69,6 +82,7 @@ function getUnifiedNoteColor(note: NoteEvent): string {
  * - Curved bend arrows with step labels (½, full, 1½)
  * - Vibrato waves (~~~)
  * - Palm mute (PM), Harmonics (<>), Ghost notes ((n)), Dead notes (X)
+ * - Interactive direct drag & wheel scrubbing when `onSeekMs` is provided.
  */
 export function ScrollingTabCanvas({
   stringCount,
@@ -76,11 +90,177 @@ export function ScrollingTabCanvas({
   className,
   transparent = false,
   renderNowRef,
+  onSeekMs,
+  onShiftClickMeasure,
 }: ScrollingTabCanvasProps) {
   const count = Math.max(4, Math.min(8, stringCount));
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const stringLabels = useMemo(() => getStringLabels(tuning, count), [tuning, count]);
+
+  const loopStartMeasure = useAppStore((s) => s.loopStartMeasure);
+  const loopEndMeasure = useAppStore((s) => s.loopEndMeasure);
+  const loopRef = useRef<{ start: number | null; end: number | null }>({
+    start: loopStartMeasure,
+    end: loopEndMeasure,
+  });
+  useEffect(() => {
+    loopRef.current = { start: loopStartMeasure, end: loopEndMeasure };
+    wakeFrameScheduler(200);
+  }, [loopStartMeasure, loopEndMeasure]);
+
+  const interactive = Boolean(!transparent && !renderNowRef && onSeekMs);
+  const [isDragging, setIsDragging] = useState(false);
+  const [scrubHud, setScrubHud] = useState<{ bar: number; time: string } | null>(null);
+  const dragStateRef = useRef<{
+    active: boolean;
+    pointerId: number;
+    startX: number;
+    startMs: number;
+    moved: boolean;
+    lastMs: number;
+  }>({
+    active: false,
+    pointerId: -1,
+    startX: 0,
+    startMs: 0,
+    moved: false,
+    lastMs: 0,
+  });
+  const wheelTimerRef = useRef<number | null>(null);
+  const wheelTargetMsRef = useRef<number | null>(null);
+
+  const updateScrubPreview = useCallback((targetMs: number) => {
+    const { endMs, measures } = playbackRef;
+    const clamped = Math.max(0, endMs > 0 ? Math.min(endMs, targetMs) : targetMs);
+    playbackRef.currentMs = clamped;
+    playbackRef.lastSyncPerfMs = performance.now();
+    playbackRef.lastUpdatedAt = playbackRef.lastSyncPerfMs;
+    wakeFrameScheduler(500);
+
+    const starts = measures.map((m) => m.startMs);
+    const barIdx = starts.length > 0 ? findMeasureAtMs(clamped, starts) : 0;
+    playbackRef.currentMeasure = barIdx;
+    setScrubHud({ bar: barIdx + 1, time: formatShortTime(clamped) });
+    return clamped;
+  }, []);
+
+  const handlePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (!interactive || e.button !== 0 || playbackRef.measures.length === 0) return;
+      const container = containerRef.current;
+      if (!container) return;
+
+      // Shift+Click sets A–B loop boundary directly on the clicked bar
+      if (e.shiftKey && onShiftClickMeasure) {
+        const rect = container.getBoundingClientRect();
+        const width = rect.width || 900;
+        const playheadX = Math.max(LEFT_RAIL_WIDTH + 64, width * PLAYHEAD_RATIO);
+        const clickX = e.clientX - rect.left;
+        const clickedMs =
+          getInterpolatedCurrentMs() + ((clickX - playheadX) / PIXELS_PER_SECOND) * 1000;
+        const starts = playbackRef.measures.map((m) => m.startMs);
+        const barIdx = findMeasureAtMs(Math.max(0, clickedMs), starts);
+        onShiftClickMeasure(barIdx);
+        return;
+      }
+
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const startMs = getInterpolatedCurrentMs();
+      dragStateRef.current = {
+        active: true,
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startMs,
+        moved: false,
+        lastMs: startMs,
+      };
+      setIsDragging(true);
+    },
+    [interactive, onShiftClickMeasure],
+  );
+
+  const handlePointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const ds = dragStateRef.current;
+      if (!ds.active || e.pointerId !== ds.pointerId) return;
+      const dx = e.clientX - ds.startX;
+      if (Math.abs(dx) > 3) ds.moved = true;
+      if (!ds.moved) return;
+
+      // Drag left moves forward in time; drag right moves backward (natural DAW/paper-scroll feel)
+      const deltaMs = -(dx / PIXELS_PER_SECOND) * 1000;
+      ds.lastMs = updateScrubPreview(ds.startMs + deltaMs);
+    },
+    [updateScrubPreview],
+  );
+
+  const finishDrag = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const ds = dragStateRef.current;
+      if (!ds.active || e.pointerId !== ds.pointerId) return;
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+      ds.active = false;
+      setIsDragging(false);
+
+      if (ds.moved) {
+        onSeekMs?.(ds.lastMs);
+      } else {
+        // Simple click jumps directly to that spot on the 2D tab!
+        const container = containerRef.current;
+        if (container && onSeekMs && playbackRef.measures.length > 0) {
+          const rect = container.getBoundingClientRect();
+          const width = rect.width || 900;
+          const playheadX = Math.max(LEFT_RAIL_WIDTH + 64, width * PLAYHEAD_RATIO);
+          const clickX = e.clientX - rect.left;
+          if (clickX > LEFT_RAIL_WIDTH) {
+            const targetMs =
+              getInterpolatedCurrentMs() + ((clickX - playheadX) / PIXELS_PER_SECOND) * 1000;
+            const clamped = updateScrubPreview(targetMs);
+            onSeekMs(clamped);
+          }
+        }
+      }
+      window.setTimeout(() => {
+        if (!dragStateRef.current.active && wheelTimerRef.current === null) {
+          setScrubHud(null);
+        }
+      }, 350);
+    },
+    [onSeekMs, updateScrubPreview],
+  );
+
+  const handleWheel = useCallback(
+    (e: React.WheelEvent<HTMLDivElement>) => {
+      if (!interactive || !onSeekMs || playbackRef.measures.length === 0) return;
+      // Support both Mac trackpad horizontal swipe (deltaX) and standard mouse wheel (deltaY)
+      const deltaPx = Math.abs(e.deltaX) >= Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      if (Math.abs(deltaPx) < 0.5) return;
+      e.preventDefault();
+
+      const baseMs = wheelTargetMsRef.current ?? getInterpolatedCurrentMs();
+      const nextMs = updateScrubPreview(baseMs + (deltaPx / PIXELS_PER_SECOND) * 1000 * 1.15);
+      wheelTargetMsRef.current = nextMs;
+
+      if (wheelTimerRef.current !== null) {
+        window.clearTimeout(wheelTimerRef.current);
+      }
+      wheelTimerRef.current = window.setTimeout(() => {
+        wheelTimerRef.current = null;
+        const commitMs = wheelTargetMsRef.current;
+        wheelTargetMsRef.current = null;
+        if (commitMs !== null) {
+          onSeekMs(commitMs);
+        }
+        if (!dragStateRef.current.active) {
+          setScrubHud(null);
+        }
+      }, 110);
+    },
+    [interactive, onSeekMs, updateScrubPreview],
+  );
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -210,6 +390,38 @@ export function ScrollingTabCanvas({
 
       const visibleStartMs = currentMs - ((playheadX - LEFT_RAIL_WIDTH) / PIXELS_PER_SECOND) * 1000;
       const visibleEndMs = currentMs + ((width - playheadX) / PIXELS_PER_SECOND) * 1000;
+
+      // 1b. Highlight active A–B clip region directly inside the 2D tab so isolated solos pop visually
+      const loop = loopRef.current;
+      if (
+        !transparent &&
+        loop.start !== null &&
+        loop.end !== null &&
+        measures.length > 0 &&
+        loop.start < measures.length &&
+        loop.end < measures.length
+      ) {
+        const lo = Math.min(loop.start, loop.end);
+        const hi = Math.max(loop.start, loop.end);
+        const mStart = measures[lo];
+        const mEnd = measures[hi];
+        if (mStart && mEnd && mEnd.endMs >= visibleStartMs && mStart.startMs <= visibleEndMs) {
+          const x0 = Math.max(
+            LEFT_RAIL_WIDTH,
+            playheadX + ((mStart.startMs - currentMs) / 1000) * PIXELS_PER_SECOND,
+          );
+          const x1 = Math.min(
+            width,
+            playheadX + ((mEnd.endMs - currentMs) / 1000) * PIXELS_PER_SECOND,
+          );
+          if (x1 > x0) {
+            ctx.fillStyle = 'rgba(59, 130, 246, 0.11)';
+            ctx.fillRect(x0, 0, x1 - x0, height);
+            ctx.fillStyle = 'rgba(96, 165, 250, 0.65)';
+            ctx.fillRect(x0, 0, Math.max(0, x1 - x0), 2);
+          }
+        }
+      }
 
       // 2. Measure gridlines + bar numbers (O(log N) binary search culling)
       ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
@@ -495,12 +707,32 @@ export function ScrollingTabCanvas({
   return (
     <div
       ref={containerRef}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={finishDrag}
+      onPointerCancel={finishDrag}
+      onWheel={handleWheel}
+      title={
+        interactive
+          ? 'Drag or scroll to navigate · Click to jump · Shift+Click to set A–B'
+          : undefined
+      }
       className={
         className ??
-        'h-[152px] w-full shrink-0 overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 shadow-lg shadow-black/25 sm:h-[164px]'
+        `relative h-[152px] w-full shrink-0 overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 shadow-lg shadow-black/25 select-none sm:h-[164px] ${
+          interactive ? (isDragging ? 'cursor-grabbing touch-none' : 'cursor-grab touch-none') : ''
+        }`
       }
     >
       <canvas ref={canvasRef} className="block h-full w-full" />
+
+      {interactive && scrubHud && (
+        <div className="pointer-events-none absolute top-2 right-2.5 z-10 flex items-center gap-1.5 rounded-md border border-[#3b82f6]/50 bg-[#0d0f14]/90 px-2 py-0.5 font-mono text-[10px] font-semibold text-blue-100 tabular-nums shadow-lg">
+          <span>Bar {scrubHud.bar}</span>
+          <span className="text-white/25">·</span>
+          <span className="text-neutral-300">{scrubHud.time}</span>
+        </div>
+      )}
     </div>
   );
 }
