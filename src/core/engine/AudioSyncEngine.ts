@@ -1,3 +1,5 @@
+import type { ExternalAudioSyncState, IExternalAudioSync } from './contracts';
+
 export const ACCEPTED_AUDIO_EXTENSIONS = ['.mp3', '.wav', '.ogg', '.m4a', '.flac'] as const;
 
 export function isSupportedAudioFile(fileName: string): boolean {
@@ -5,13 +7,7 @@ export function isSupportedAudioFile(fileName: string): boolean {
   return ACCEPTED_AUDIO_EXTENSIONS.some((ext) => lower.endsWith(ext));
 }
 
-export interface AudioSyncState {
-  fileName: string | null;
-  durationSec: number;
-  enabled: boolean;
-  offsetMs: number;
-  volume: number;
-}
+export type AudioSyncState = ExternalAudioSyncState;
 
 const DRIFT_CORRECTION_THRESHOLD_SEC = 0.085;
 
@@ -20,7 +16,7 @@ const DRIFT_CORRECTION_THRESHOLD_SEC = 0.085;
  * against alphaTab's playback clock with configurable millisecond offset and
  * pitch-preserving speed scaling.
  */
-export class AudioSyncEngine {
+export class AudioSyncEngine implements IExternalAudioSync {
   private audio: HTMLAudioElement | null = null;
   private objectUrl: string | null = null;
   private fileName: string | null = null;
