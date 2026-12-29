@@ -13,7 +13,7 @@ flowchart TD
   Contracts["Core Contracts (src/core/engine/contracts.ts + types.ts)"]
   CoreMusic["Pure Music Core (ScoreNormalizer, PlaybackClock, ChordResolver, TuningRemapper, FingerHeuristic, DifficultyAnalyzer)"]
   CoreAudio["Audio Engines (AlphaTabBridge, FallbackSynth, AudioSyncEngine)"]
-  API["Serverless Edge Proxies (api/drive-songs.ts, api/drive-file.ts)"]
+  API["Serverless Cloud API (api/songs.ts + Vercel Blob)"]
 
   UI --> Hooks
   UI --> Render

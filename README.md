@@ -41,7 +41,7 @@ npm install
 npm run dev
 ```
 
-> **Note on Google Drive Cloud Library locally:** Plain `npm run dev` (Vite only) does not serve Vercel serverless functions, so `/api/drive-songs` and `/api/drive-file` will return `404`. To test the zero-key Google Drive proxy locally, run `vercel dev` instead (or configure an optional Google Drive API Key directly in the Library drawer's Drive settings).
+> **Note on Vercel Blob Cloud Library locally:** Plain `npm run dev` (Vite only) does not serve Vercel serverless functions, so `/api/songs` will return `404`. To test the cloud library API locally, run `vercel dev` instead.
 
 ## Verification & Testing
 

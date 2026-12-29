@@ -1037,13 +1037,13 @@ export function suggestOptimalCapo(
   if (notes.length <= MAX_SAMPLE_NOTES && clusters.length <= MAX_SAMPLE_CLUSTERS) {
     sampleNotes.push(...notes);
   } else {
-    const targetClusters = Math.min(clusters.length, MAX_SAMPLE_CLUSTERS);
+    // Size target cluster count from average cluster density so sampling spans 0%..100% evenly
+    const avgClusterSize = Math.max(1, notes.length / Math.max(1, clusters.length));
+    const maxByNotes = Math.max(1, Math.floor(MAX_SAMPLE_NOTES / avgClusterSize));
+    const targetClusters = Math.min(clusters.length, MAX_SAMPLE_CLUSTERS, maxByNotes);
     for (let k = 0; k < targetClusters; k++) {
       const clusterIndex = Math.floor((k * clusters.length) / targetClusters);
       const cluster = clusters[clusterIndex]!;
-      if (sampleNotes.length > 0 && sampleNotes.length + cluster.length > MAX_SAMPLE_NOTES) {
-        break;
-      }
       sampleNotes.push(...cluster);
     }
   }

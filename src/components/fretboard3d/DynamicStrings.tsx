@@ -364,8 +364,33 @@ export function DynamicStrings({ stringCount, preset, capoFret = 0 }: DynamicStr
       upperMat.emissiveIntensity = 0;
       if (upperGlowMesh) upperGlowMesh.visible = false;
 
-      // Segment 1: Nut -> Bent Fret (keeps normal metallic finish, deflects physically!)
-      if (fretX > 0.1) {
+      // Segment 1: Nut (or Capo when capoFret > 0) -> Bent/Fretted point (normal metallic finish)
+      if (activeCapo > 0 && fretX > capoX + 0.05) {
+        const capoZ = getStringZ(s, count, capoX);
+        if (capoRestMesh) {
+          scratchA.current.set(0, STRING_Y, spec.nutZ);
+          scratchB.current.set(capoX, STRING_Y, capoZ);
+          alignCylinderBetween(
+            capoRestMesh,
+            scratchA.current,
+            scratchB.current,
+            scratchDir.current,
+            scratchPos.current,
+            scratchQuat.current,
+          );
+        }
+        scratchA.current.set(capoX, STRING_Y, capoZ);
+        scratchMid.current.set(fretX, STRING_Y, displacedZ);
+        alignCylinderBetween(
+          upperMesh,
+          scratchA.current,
+          scratchMid.current,
+          scratchDir.current,
+          scratchPos.current,
+          scratchQuat.current,
+        );
+      } else if (fretX > 0.1) {
+        if (capoRestMesh) capoRestMesh.visible = false;
         scratchA.current.set(0, STRING_Y, spec.nutZ);
         scratchMid.current.set(fretX, STRING_Y, displacedZ);
         alignCylinderBetween(
@@ -377,6 +402,7 @@ export function DynamicStrings({ stringCount, preset, capoFret = 0 }: DynamicStr
           scratchQuat.current,
         );
       } else {
+        if (capoRestMesh) capoRestMesh.visible = false;
         upperMesh.visible = false;
       }
 

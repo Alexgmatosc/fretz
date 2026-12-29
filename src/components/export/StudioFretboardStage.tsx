@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useMemo, useRef, type MutableRefObject } from 'react';
+import { useEffect, useMemo, useRef, type MutableRefObject } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import type {
@@ -11,23 +11,16 @@ import {
   sampleDifficultyGradient,
 } from '../../core/music/DifficultyAnalyzer';
 import { evaluatePercussionFlash } from '../../core/music/PercussionAnalyzer';
+import { FretboardRig } from '../../shared/fretboard3d/FretboardRig';
+import {
+  computeSmartFraming,
+  useSmartFretboardCamera,
+} from '../../shared/fretboard3d/useSmartFretboardCamera';
 import { getInterpolatedCurrentMs, playbackRef } from '../../store/playbackRef';
 import { useAppStore } from '../../store/useAppStore';
-import { CapoBar3D } from '../fretboard3d/CapoBar3D';
-import { DynamicStrings } from '../fretboard3d/DynamicStrings';
-import { FretNumbers } from '../fretboard3d/FretNumbers';
-import { GlbGuitarModel } from '../fretboard3d/GlbGuitarModel';
-import { InstrumentBody } from '../fretboard3d/InstrumentBody';
-import { LeapingCometOrbs } from '../fretboard3d/LeapingCometOrbs';
-import { NeckMesh } from '../fretboard3d/NeckMesh';
-import { NoteMarkers } from '../fretboard3d/NoteMarkers';
 import { WebGLErrorBoundary } from '../fretboard3d/WebGLErrorBoundary';
 import { getFretCenterX } from '../fretboard3d/fretboardGeometry';
-import {
-  INSTRUMENT_PRESETS,
-  resolveEffectiveInstrumentModel,
-  type InstrumentModelId,
-} from '../fretboard3d/instrumentPresets';
+import type { InstrumentModelId } from '../fretboard3d/instrumentPresets';
 
 const STUDIO_LANDSCAPE_Y = -0.34;
 const STUDIO_PORTRAIT_Y = -0.94;
@@ -60,8 +53,7 @@ function StudioSmartCamera({
   orbGroupRef: MutableRefObject<THREE.Group | null>;
 }) {
   const { camera } = useThree();
-  const currentFocusX = useRef(getFretCenterX(5));
-  const currentSpanZoom = useRef(1.0);
+  const { focusXRef, step } = useSmartFretboardCamera(5);
   const lookAtVec = useRef(new THREE.Vector3());
 
   useFrame((_, delta) => {
@@ -74,108 +66,51 @@ function StudioSmartCamera({
       orbGroupRef.current.visible = !isIntroOrOutro;
     }
 
-    let desiredLocalX = currentFocusX.current;
+    let desiredLocalX = focusXRef.current;
     let desiredZoom = 1.0;
-    const { trackNotes, activeNotes } = playbackRef;
-    const currentMs = getInterpolatedCurrentMs();
 
     // During playing (and to pre-aim the first target during intro), compute exact fretted bounds
     if (anim.phase !== 'outro') {
-      let minX = Infinity;
-      let maxX = -Infinity;
-      let count = 0;
-
-      // Open strings (fret 0) span the full neck and are always visible,
-      // so exclude them from camera framing & zoom calculations.
-      const includeFret = (fret: number) => {
-        if (fret <= 0) return;
-        const x = getFretCenterX(Math.min(22, fret));
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        count += 1;
-      };
-
-      for (let i = 0; i < activeNotes.length; i++) {
-        includeFret(activeNotes[i]!.fret);
-      }
-
-      const n = trackNotes.length;
-      if (n > 0) {
-        const windowStart = currentMs - 320;
-        const windowEnd = currentMs + 1650;
-        let low = 0;
-        let high = n;
-        while (low < high) {
-          const mid = (low + high) >> 1;
-          if ((trackNotes[mid]?.startMs ?? 0) < windowStart) low = mid + 1;
-          else high = mid;
-        }
-        for (let i = low; i < n; i++) {
-          const note = trackNotes[i]!;
-          if (note.startMs > windowEnd) break;
-          includeFret(note.fret);
-        }
-      }
-
-      if (count > 0) {
-        const clampedMin = Math.max(getFretCenterX(1), minX);
-        const clampedMax = Math.min(getFretCenterX(21), maxX);
-        const midX = (clampedMin + clampedMax) * 0.5;
-        const spanX = Math.max(0, clampedMax - clampedMin);
-        desiredLocalX = Math.max(getFretCenterX(2), Math.min(getFretCenterX(18), midX));
-
-        // Strict framing for narrow 9:16 vertical AND 16:9 horizontal so no note ever clips!
-        const comfortableSpan = isVertical ? 2.4 : 4.0;
-        const spanZoom =
-          spanX > comfortableSpan
-            ? 1.0 + (spanX - comfortableSpan) * (isVertical ? 0.24 : 0.17)
-            : 1.0;
-
-        let maxActiveDist = 0;
-        for (let i = 0; i < activeNotes.length; i++) {
-          const note = activeNotes[i]!;
-          if (note.fret <= 0) continue;
-          const d = Math.abs(getFretCenterX(note.fret) - currentFocusX.current);
-          if (d > maxActiveDist) maxActiveDist = d;
-        }
-        const safeHalfAt1x = isVertical ? 1.75 : 2.85;
-        const containmentZoom =
-          maxActiveDist > safeHalfAt1x ? (maxActiveDist / safeHalfAt1x) * 1.12 : 1.0;
-
-        desiredZoom = Math.max(1.0, Math.min(2.85, Math.max(spanZoom, containmentZoom)));
+      const framing = computeSmartFraming({
+        currentMs: getInterpolatedCurrentMs(),
+        currentFocusX: focusXRef.current,
+        lookBackMs: 320,
+        lookAheadMs: 1650,
+        minClampFret: 1,
+        maxClampFret: 21,
+        minFocusFret: 2,
+        maxFocusFret: 18,
+        comfortableSpan: isVertical ? 2.4 : 4.0,
+        spanZoomSlope: isVertical ? 0.24 : 0.17,
+        safeHalfAt1x: isVertical ? 1.75 : 2.85,
+        containmentBoost: 1.12,
+        maxZoom: 2.85,
+      });
+      if (framing.hasTarget) {
+        desiredLocalX = framing.desiredLocalX;
+        desiredZoom = framing.desiredZoom;
       }
     }
 
-    const zoomRate = desiredZoom > currentSpanZoom.current ? 6.8 : 1.4;
-    currentSpanZoom.current = THREE.MathUtils.lerp(
-      currentSpanZoom.current,
-      desiredZoom,
-      1 - Math.exp(-safeDelta * zoomRate),
-    );
-    currentFocusX.current = THREE.MathUtils.lerp(
-      currentFocusX.current,
-      desiredLocalX,
-      1 - Math.exp(-safeDelta * 2.8),
-    );
+    const { focusX, zoom } = step(safeDelta, desiredLocalX, desiredZoom, 2.8, 6.8, 1.4);
 
     // Perfectly symmetric loopable intro (hero -> playing) & outro (playing -> hero):
     // frame 0 of intro and last frame of outro share the EXACT same hero pose!
-    let effectiveFocusX = currentFocusX.current;
+    let effectiveFocusX = focusX;
     let animMultiplier = 1.0;
     if (anim.phase === 'intro') {
       const e = easeInOutCubic(anim.progress);
-      effectiveFocusX = THREE.MathUtils.lerp(HERO_FOCUS_X, currentFocusX.current, e);
+      effectiveFocusX = THREE.MathUtils.lerp(HERO_FOCUS_X, focusX, e);
       animMultiplier = THREE.MathUtils.lerp(HERO_ZOOM_MULT, 1.0, e);
     } else if (anim.phase === 'outro') {
       const e = easeInOutCubic(anim.progress);
-      effectiveFocusX = THREE.MathUtils.lerp(currentFocusX.current, HERO_FOCUS_X, e);
+      effectiveFocusX = THREE.MathUtils.lerp(focusX, HERO_FOCUS_X, e);
       animMultiplier = THREE.MathUtils.lerp(1.0, HERO_ZOOM_MULT, e);
     }
 
     const worldFocus = localXToWorld(effectiveFocusX, diagonalY);
     const baseScale =
-      (((isVertical ? 1.24 : 0.98) * currentSpanZoom.current) / Math.max(0.55, cameraZoom)) *
-      animMultiplier;
+      (((isVertical ? 1.24 : 0.98) * zoom) / Math.max(0.55, cameraZoom)) * animMultiplier;
 
     // Optical framing offset for 9:16 safe-zone composition:
     // Shifts the guitar slightly down & left of raw screen center so the neck sits cleanly
@@ -686,14 +621,6 @@ export function StudioFretboardStage({
   const capoFret = useAppStore((s) => s.capoFret);
   const isVertical = aspectRatio === '9:16';
   const diagonalY = isVertical ? STUDIO_PORTRAIT_Y : STUDIO_LANDSCAPE_Y;
-  const effectiveModelId: InstrumentModelId = resolveEffectiveInstrumentModel(
-    instrumentModel,
-    stringCount,
-  );
-  const preset = INSTRUMENT_PRESETS[effectiveModelId];
-  const useGlbModel = Boolean(
-    preset.isGlbModel && (!preset.glbStringCount || preset.glbStringCount === stringCount),
-  );
 
   useEffect(() => {
     return () => {
@@ -754,34 +681,16 @@ export function StudioFretboardStage({
           orbGroupRef={orbGroupRef}
         />
 
-        <group rotation={[0, diagonalY, 0]}>
-          {/* Only physical guitar geometry receives studio material polish */}
-          <group ref={guitarGroupRef}>
-            {useGlbModel ? (
-              <Suspense fallback={<NeckMesh stringCount={stringCount} preset={preset} />}>
-                <GlbGuitarModel modelId={effectiveModelId} />
-              </Suspense>
-            ) : (
-              <>
-                <InstrumentBody stringCount={stringCount} preset={preset} />
-                <NeckMesh stringCount={stringCount} preset={preset} />
-              </>
-            )}
-          </group>
-          <DynamicStrings stringCount={stringCount} preset={preset} capoFret={capoFret} />
-          {capoFret > 0 && <CapoBar3D capoFret={capoFret} stringCount={stringCount} />}
-          <NoteMarkers stringCount={stringCount} capoFret={capoFret} />
-          <group ref={orbGroupRef}>
-            <LeapingCometOrbs stringCount={stringCount} capoFret={capoFret} />
-          </group>
-          <FretNumbers
-            stringCount={stringCount}
-            tuning={tuning}
-            uprightRotation={-diagonalY}
-            isVerticalView={isVertical}
-            capoFret={capoFret}
-          />
-        </group>
+        <FretboardRig
+          stringCount={stringCount}
+          tuning={tuning}
+          instrumentModel={instrumentModel}
+          diagonalY={diagonalY}
+          isVerticalView={isVertical}
+          capoFret={capoFret}
+          guitarGroupRef={guitarGroupRef}
+          orbGroupRef={orbGroupRef}
+        />
       </Canvas>
     </WebGLErrorBoundary>
   );

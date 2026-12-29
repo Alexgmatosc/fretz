@@ -1,10 +1,45 @@
 import { get, set } from 'idb-keyval';
-import {
-  formatDriveFileSize,
-  isSupportedGuitarProFile,
-  isValidGuitarProHeader,
-  MAX_GP_FILE_BYTES,
-} from './googleDrive';
+
+const GP_EXTENSIONS = ['.gp', '.gp3', '.gp4', '.gp5', '.gpx'] as const;
+export const MAX_GP_FILE_BYTES = 5 * 1024 * 1024; // 5 MB
+
+export function isSupportedGuitarProFile(fileName: string): boolean {
+  const lower = fileName.toLowerCase();
+  return GP_EXTENSIONS.some((ext) => lower.endsWith(ext));
+}
+
+/**
+ * Validates Guitar Pro file magic bytes:
+ * - `PK` (0x50 0x4B): GP7 / GP8 (`.gp`) and ZIP-wrapped `.gpx`
+ * - `BCFZ` / `BCFS`: GP6 (`.gpx`) container
+ * - `FICHIER GUITAR PRO`: GP3 / GP4 / GP5 (`.gp3`, `.gp4`, `.gp5`)
+ */
+export function isValidGuitarProHeader(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < 4) return false;
+  if (bytes[0] === 0x50 && bytes[1] === 0x4b) return true;
+  if (
+    bytes[0] === 0x42 &&
+    bytes[1] === 0x43 &&
+    bytes[2] === 0x46 &&
+    (bytes[3] === 0x5a || bytes[3] === 0x53)
+  ) {
+    return true;
+  }
+  const headerLen = Math.min(bytes.byteLength, 40);
+  let ascii = '';
+  for (let i = 0; i < headerLen; i++) {
+    const c = bytes[i]!;
+    ascii += c >= 32 && c <= 126 ? String.fromCharCode(c) : ' ';
+  }
+  return ascii.includes('FICHIER GUITAR PRO');
+}
+
+export function formatCloudFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '—';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 export interface CloudSongFile {
   id: string;
@@ -49,8 +84,6 @@ export function splitSongDisplayName(fileName: string): { artist: string; title:
   }
   return { artist: '', title: withoutExt };
 }
-
-export const formatCloudFileSize = formatDriveFileSize;
 
 export async function listCloudSongs(): Promise<CloudSongFile[]> {
   const res = await fetch('/api/songs');
