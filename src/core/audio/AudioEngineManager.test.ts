@@ -154,4 +154,34 @@ describe('AudioEngineManager (transparent fallback)', () => {
     expect(mgr.getActiveMode()).toBe('hybrid-wasm');
     mgr.dispose();
   });
+
+  it('cascades transparently from nam-studio -> eco-ir -> native-fallback when NAM fails (#33)', async () => {
+    const ecoMock = makeMockHybrid();
+    const mgr = new AudioEngineManager({
+      preferredMode: 'nam-studio',
+      detectCapabilities: () => ({
+        hasAudioContext: true,
+        hasAudioWorklet: true,
+        hasWebAssembly: true,
+        supported: true,
+        reason: null,
+      }),
+      createRealGuitarEngine: (backend) => {
+        if (backend === 'nam-studio') {
+          return makeMockHybrid({
+            init: vi.fn(async () => {
+              throw new Error('WASM SIMD128 unsupported');
+            }),
+          });
+        }
+        return ecoMock;
+      },
+    });
+
+    await mgr.init();
+    expect(mgr.getActiveMode()).toBe('eco-ir');
+    expect(mgr.getSnapshot().status).toBe('ready');
+    expect(mgr.getSnapshot().fallbackReason).toContain('Eco Real IR');
+    mgr.dispose();
+  });
 });

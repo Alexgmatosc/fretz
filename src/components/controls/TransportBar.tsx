@@ -392,10 +392,10 @@ export function TransportBar({
           >
             <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Mixer</span>
-            {audioEngineActive === 'hybrid-wasm' && (
+            {(audioEngineActive === 'nam-studio' || audioEngineActive === 'eco-ir') && (
               <span className="inline-flex items-center gap-1 rounded bg-emerald-500/20 px-1 py-0.5 font-mono text-[9px] font-semibold text-emerald-300">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                WASM
+                {audioEngineActive === 'nam-studio' ? 'NAM' : 'IR'}
               </span>
             )}
           </button>

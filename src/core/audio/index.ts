@@ -34,6 +34,30 @@ export {
   midiToFrequency,
   synthesizeDryPluckSample,
 } from './MultiLayerSampleBank';
+export {
+  EcoIrAmpChain,
+  NAM_ASSET_BASE_URL,
+  NamStudioAmpChain,
+  PROFILE_AMP_RIGS,
+  type IRealAmpChain,
+  type ProfileAmpRig,
+} from './RealAmpChain';
+export {
+  RealGuitarAudioEngine,
+  renderGuitarTrackOfflinePcm,
+  type RealAmpBackend,
+} from './RealGuitarAudioEngine';
+export {
+  GEOFFS_DI_MANIFEST_URL,
+  RealGuitarDiSampler,
+  dbToLinear,
+  selectBestDiSample,
+  type DiArticulation,
+  type DiSampleEntry,
+  type DiSampleManifest,
+  type DiVelocityLayer,
+  type SelectedDiSample,
+} from './RealGuitarDiSampler';
 export type {
   AudioCapabilities,
   AudioEngineMode,

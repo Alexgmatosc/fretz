@@ -58,8 +58,7 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
   const audioSyncRef = useRef<IExternalAudioSync | null>(null);
   const fallbackSynthRef = useRef<IAudioSynthEngine | null>(null);
   const audioEngineRef = useRef<AudioEngineManager | null>(null);
-  const detachInsertRef = useRef<(() => void) | null>(null);
-  const attachedInsertNodeRef = useRef<AudioNode | null>(null);
+  const heroMutedTrackRef = useRef<number | null>(null);
   const audioSyncEnabledRef = useRef(false);
   const fallbackSynthEnabledRef = useRef(false);
   const pendingFileBufferRef = useRef<{ fileName: string; buffer: ArrayBuffer } | null>(null);
@@ -111,43 +110,40 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     const mgr = audioEngineRef.current;
     if (!bridge || !mgr) return;
 
-    const shouldAttachInsert =
-      mgr.getActiveMode() === 'hybrid-wasm' &&
-      mgr.isInsertMode() &&
+    const state = useAppStore.getState();
+    const activeTrack = state.tracks.find((t) => t.index === state.selectedTrackIndex) ?? null;
+    const activeMode = mgr.getActiveMode();
+    const isRealGuitarEngine = activeMode === 'nam-studio' || activeMode === 'eco-ir';
+    const shouldDriveHeroGuitar =
+      isRealGuitarEngine &&
       !audioSyncEnabledRef.current &&
-      !fallbackSynthEnabledRef.current;
+      !fallbackSynthEnabledRef.current &&
+      activeTrack?.instrument === 'Guitar';
 
-    const insertNode = shouldAttachInsert ? mgr.getInsertNode() : null;
-
-    if (insertNode) {
-      if (attachedInsertNodeRef.current !== insertNode) {
-        detachInsertRef.current?.();
-        detachInsertRef.current = bridge.attachOutputInsert(insertNode);
-        attachedInsertNodeRef.current = detachInsertRef.current ? insertNode : null;
+    if (shouldDriveHeroGuitar && activeTrack) {
+      if (heroMutedTrackRef.current !== null && heroMutedTrackRef.current !== activeTrack.index) {
+        const prevTrack = state.tracks.find((t) => t.index === heroMutedTrackRef.current);
+        bridge.setTrackMute(heroMutedTrackRef.current, prevTrack?.isMuted ?? false);
       }
-      mgr.setEnabled(true);
-      mgr.setMasterVolume(1);
-      useAppStore.getState().setWasmInsertAttached(Boolean(attachedInsertNodeRef.current));
+
+      const anySolo = state.tracks.some((t) => t.isSolo);
+      const isAudible = anySolo ? activeTrack.isSolo : !activeTrack.isMuted;
+
+      bridge.setTrackMute(activeTrack.index, true);
+      heroMutedTrackRef.current = activeTrack.index;
+      mgr.setEnabled(isAudible);
+      mgr.setMasterVolume(Math.max(0.15, activeTrack.volume));
+      useAppStore.getState().setWasmInsertAttached(true);
     } else {
-      if (detachInsertRef.current) {
-        detachInsertRef.current();
-        detachInsertRef.current = null;
-        attachedInsertNodeRef.current = null;
+      if (heroMutedTrackRef.current !== null) {
+        const prevTrack = state.tracks.find((t) => t.index === heroMutedTrackRef.current);
+        bridge.setTrackMute(heroMutedTrackRef.current, prevTrack?.isMuted ?? false);
+        heroMutedTrackRef.current = null;
       }
       useAppStore.getState().setWasmInsertAttached(false);
       if (!fallbackSynthEnabledRef.current) {
         mgr.setEnabled(false);
       }
-    }
-  }, []);
-
-  const ensureInsertContext = useCallback(() => {
-    const bridge = bridgeRef.current;
-    const mgr = audioEngineRef.current;
-    if (!bridge || !mgr || mgr.isInsertMode()) return;
-    const outCtx = bridge.getOutputAudioContext();
-    if (outCtx) {
-      void mgr.setInsertContext(outCtx);
     }
   }, []);
 
@@ -163,15 +159,21 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
         useAppStore.getState().setDynamicBackgroundEnabled(prefs.dynamicBackgroundEnabled);
       }
       if (prefs.audioEnginePreferred && audioEngineRef.current) {
-        if (prefs.audioEnginePreferred !== audioEngineRef.current.getSnapshot().preferredMode) {
-          void audioEngineRef.current.setPreferredMode(prefs.audioEnginePreferred);
+        const normalizedPref: AudioEngineMode =
+          prefs.audioEnginePreferred === 'hybrid-wasm'
+            ? isMobile
+              ? 'eco-ir'
+              : 'nam-studio'
+            : prefs.audioEnginePreferred;
+        if (normalizedPref !== audioEngineRef.current.getSnapshot().preferredMode) {
+          void audioEngineRef.current.setPreferredMode(normalizedPref);
         }
       }
       setSongHistory(history);
     })();
-  }, []);
+  }, [isMobile]);
 
-  // Initialize alphaTab bridge, external AudioSyncEngine, and Hybrid WASM AudioEngineManager
+  // Initialize alphaTab bridge, external AudioSyncEngine, and Real Guitar DI + NAM/Eco AudioEngineManager
   useEffect(() => {
     const host = alphaTabHostRef.current;
     if (!host) return;
@@ -179,7 +181,8 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     const audioEngine = new AudioSyncEngine();
     audioSyncRef.current = audioEngine;
     const engineManager = new AudioEngineManager({
-      preferredMode: 'hybrid-wasm',
+      preferredMode: isMobile ? 'eco-ir' : 'nam-studio',
+      isMobile,
       hybridOptions: { isMobile },
     });
     audioEngineRef.current = engineManager;
@@ -188,6 +191,12 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     const unsubscribeEngine = engineManager.subscribe((snapshot) => {
       useAppStore.getState().setAudioEngineSnapshot(snapshot);
       syncAudioRouting();
+      if (
+        (snapshot.activeMode === 'nam-studio' || snapshot.activeMode === 'eco-ir') &&
+        playbackRef.trackNotes.length > 0
+      ) {
+        void engineManager.prefetchTrackNotes(playbackRef.trackNotes);
+      }
     });
     void engineManager.init();
 
@@ -222,12 +231,16 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
           setPlaybackTrackData(data.notesByTrack[initialTrackIndex] ?? [], data.measures);
           wakeFrameScheduler(900);
 
+          heroMutedTrackRef.current = null;
           useAppStore
             .getState()
             .setScoreLoaded(data.metadata, data.measures, data.tracks, noteCounts);
           engineManager.setTrackContext(initialTrack ?? null);
           engineManager.setTranspose(0);
           syncAudioRouting();
+          if (initialTrack?.instrument === 'Guitar') {
+            void engineManager.prefetchTrackNotes(data.notesByTrack[initialTrackIndex] ?? []);
+          }
 
           const pending = pendingFileBufferRef.current;
           const resolvedFileName =
@@ -251,12 +264,6 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
         onSoundFontProgress: (percent, loaded) => {
           useAppStore.getState().setSoundFontProgress(percent, loaded);
         },
-        onPlayerReady: () => {
-          const outCtx = bridgeRef.current?.getOutputAudioContext() ?? null;
-          if (outCtx) {
-            void engineManager.setInsertContext(outCtx);
-          }
-        },
         onPlaybackStateChange: (isPlaying) => {
           playbackRef.isPlaying = isPlaying;
           playbackRef.lastSyncPerfMs = performance.now();
@@ -265,10 +272,9 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
           useAppStore.getState().setStatus(isPlaying ? 'playing' : 'paused');
           audioSyncRef.current?.syncToSongMs(playbackRef.currentMs, isPlaying, true);
           if (isPlaying) {
-            ensureInsertContext();
             syncAudioRouting();
           } else {
-            fallbackSynthRef.current?.syncActiveNotes([], false);
+            engineManager.allNotesOff();
           }
         },
         onMeasureChange: (measureIndex) => {
@@ -311,7 +317,16 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
           setPlaybackNotesSnapshot(snapshot.activeNotes, snapshot.upcomingNotes);
           wakeFrameScheduler(450);
           audioSyncRef.current?.syncToSongMs(snapshot.currentMs, playbackRef.isPlaying, false);
-          fallbackSynthRef.current?.syncActiveNotes(snapshot.activeNotes, playbackRef.isPlaying);
+          if (heroMutedTrackRef.current !== null) {
+            engineManager.scheduleTrackNotes(
+              playbackRef.trackNotes,
+              snapshot.currentMs,
+              playbackRef.playbackSpeed,
+              playbackRef.isPlaying,
+            );
+          } else if (fallbackSynthEnabledRef.current) {
+            engineManager.syncActiveNotes(snapshot.activeNotes, playbackRef.isPlaying);
+          }
         },
         onError: (error) => {
           useAppStore.getState().setError(error.message || 'Failed to load Guitar Pro file.');
@@ -322,19 +337,17 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     bridgeRef.current = bridge;
 
     return () => {
-      detachInsertRef.current?.();
-      detachInsertRef.current = null;
-      attachedInsertNodeRef.current = null;
       unsubscribeEngine();
       engineManager.dispose();
       audioEngineRef.current = null;
       fallbackSynthRef.current = null;
+      heroMutedTrackRef.current = null;
       audioEngine.dispose();
       audioSyncRef.current = null;
       bridge.dispose();
       bridgeRef.current = null;
     };
-  }, [alphaTabHostRef, ensureInsertContext, isMobile, syncAudioRouting]);
+  }, [alphaTabHostRef, isMobile, syncAudioRouting]);
 
   // Centralized studio keyboard shortcuts (extracted into dedicated hook)
   useStudioKeyboardShortcuts({
@@ -704,6 +717,9 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
         }
         audioEngineRef.current?.setTrackContext(nextTrack ?? null);
         audioEngineRef.current?.setTranspose(0);
+        if (nextTrack?.instrument === 'Guitar') {
+          void audioEngineRef.current?.prefetchTrackNotes(loaded.notesByTrack[trackIndex] ?? []);
+        }
       }
       useAppStore.getState().setSelectedTrackIndex(trackIndex);
       bridgeRef.current?.selectTrack(trackIndex);
@@ -776,20 +792,37 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     [applyTuningAndPitch],
   );
 
-  const handleToggleMute = useCallback((trackIndex: number, nextMuted: boolean) => {
-    bridgeRef.current?.setTrackMute(trackIndex, nextMuted);
-    useAppStore.getState().updateTrackState(trackIndex, { isMuted: nextMuted });
-  }, []);
+  const handleToggleMute = useCallback(
+    (trackIndex: number, nextMuted: boolean) => {
+      useAppStore.getState().updateTrackState(trackIndex, { isMuted: nextMuted });
+      if (heroMutedTrackRef.current === trackIndex) {
+        syncAudioRouting();
+      } else {
+        bridgeRef.current?.setTrackMute(trackIndex, nextMuted);
+      }
+    },
+    [syncAudioRouting],
+  );
 
-  const handleToggleSolo = useCallback((trackIndex: number, nextSolo: boolean) => {
-    bridgeRef.current?.setTrackSolo(trackIndex, nextSolo);
-    useAppStore.getState().updateTrackState(trackIndex, { isSolo: nextSolo });
-  }, []);
+  const handleToggleSolo = useCallback(
+    (trackIndex: number, nextSolo: boolean) => {
+      bridgeRef.current?.setTrackSolo(trackIndex, nextSolo);
+      useAppStore.getState().updateTrackState(trackIndex, { isSolo: nextSolo });
+      syncAudioRouting();
+    },
+    [syncAudioRouting],
+  );
 
-  const handleVolumeChange = useCallback((trackIndex: number, volume: number) => {
-    bridgeRef.current?.setTrackVolume(trackIndex, volume);
-    useAppStore.getState().updateTrackState(trackIndex, { volume });
-  }, []);
+  const handleVolumeChange = useCallback(
+    (trackIndex: number, volume: number) => {
+      bridgeRef.current?.setTrackVolume(trackIndex, volume);
+      useAppStore.getState().updateTrackState(trackIndex, { volume });
+      if (heroMutedTrackRef.current === trackIndex) {
+        syncAudioRouting();
+      }
+    },
+    [syncAudioRouting],
+  );
 
   const handleSpeedChange = useCallback((speed: number) => {
     playbackRef.playbackSpeed = speed;
@@ -895,12 +928,14 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     const synth = fallbackSynthRef.current;
     synth?.unlock();
     const state = useAppStore.getState();
+    const activeMode = audioEngineRef.current?.getActiveMode();
     if (
       isMobile &&
       !state.soundFontReady &&
       !fallbackSynthEnabled &&
       !audioSyncState.enabled &&
-      audioEngineRef.current?.getActiveMode() !== 'hybrid-wasm'
+      activeMode !== 'nam-studio' &&
+      activeMode !== 'eco-ir'
     ) {
       audioEngineRef.current?.setFallbackSynthEnabled(true);
       fallbackSynthEnabledRef.current = true;
@@ -910,15 +945,8 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
       bridgeRef.current?.setMasterVolume(0);
     }
     bridgeRef.current?.playPause();
-    ensureInsertContext();
     syncAudioRouting();
-  }, [
-    audioSyncState.enabled,
-    ensureInsertContext,
-    fallbackSynthEnabled,
-    isMobile,
-    syncAudioRouting,
-  ]);
+  }, [audioSyncState.enabled, fallbackSynthEnabled, isMobile, syncAudioRouting]);
 
   const handleToggleFallbackSynth = useCallback(
     (enabled: boolean) => {
