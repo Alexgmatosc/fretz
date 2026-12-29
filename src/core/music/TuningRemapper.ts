@@ -434,6 +434,152 @@ function solveChordCluster(
 }
 
 /**
+ * Natural chord voicing generator (open chords & movable barre/CAGED shapes):
+ * When a transposed chord has NO comfortable exact-octave fingering on `targetTuning`,
+ * finds the closest natural guitar/bass shape that contains the SAME root & harmonic pitch
+ * classes within a comfortable hand span (<= 3–4 frets), dropping only redundant octave
+ * duplicates when necessary (e.g. `Em -> -2 st` becomes `Dm: x x 0 2 3 1`, `G -> -2 st`
+ * becomes `F barre: 1 3 3 2 1 1`).
+ */
+function findNaturalChordVoicing(
+  pitchedNotes: NoteEvent[],
+  targetTuning: number[],
+  pitchShiftSemitones: number,
+  anchorFret: number,
+  isBass: boolean,
+): PlacementCandidate[] | null {
+  if (pitchedNotes.length < 2) return null;
+
+  const targetStringCount = targetTuning.length;
+  const maxSpan = isBass ? 3 : 3;
+  const desiredPitches = pitchedNotes.map((n) => n.midiPitch + pitchShiftSemitones);
+  const rootPc = ((desiredPitches[0]! % 12) + 12) % 12;
+  const targetPcs = new Set(desiredPitches.map((p) => ((p % 12) + 12) % 12));
+  const maxTargetNotes = Math.min(pitchedNotes.length, targetStringCount);
+  const maxWindowStart = isBass ? 9 : 12;
+
+  let bestVoicing: PlacementCandidate[] | null = null;
+  let bestScore = Infinity;
+
+  // Scan fret windows across the neck (windowStart = 0 represents open position 0..4)
+  for (let windowStart = 0; windowStart <= maxWindowStart; windowStart++) {
+    const windowMax = windowStart === 0 ? Math.min(4, maxSpan + 1) : windowStart + maxSpan;
+    const allowOpen = windowStart === 0 || windowStart <= 2;
+
+    // For each string from lowest pitch (targetStringCount - 1) to highest (0),
+    // pick the best chord-tone fret inside this comfortable hand window.
+    const perStringChoices: Array<
+      Array<{ stringIndex: number; fret: number; pitch: number; pc: number }>
+    > = [];
+    for (let s = targetStringCount - 1; s >= 0; s--) {
+      const openMidi = targetTuning[s]!;
+      const choices: Array<{ stringIndex: number; fret: number; pitch: number; pc: number }> = [];
+
+      if (allowOpen) {
+        const pc = ((openMidi % 12) + 12) % 12;
+        if (targetPcs.has(pc)) {
+          choices.push({ stringIndex: s, fret: 0, pitch: openMidi, pc });
+        }
+      }
+
+      const startF = Math.max(1, windowStart);
+      for (let f = startF; f <= windowMax && f <= MAX_PLAYABLE_FRET; f++) {
+        const pitch = openMidi + f;
+        const pc = ((pitch % 12) + 12) % 12;
+        if (targetPcs.has(pc)) {
+          choices.push({ stringIndex: s, fret: f, pitch, pc });
+        }
+      }
+
+      perStringChoices.push(choices);
+    }
+
+    // Try every possible lowest (bass/root) string that holds `rootPc`
+    for (let bassIdx = 0; bassIdx < perStringChoices.length; bassIdx++) {
+      const bassChoice = perStringChoices[bassIdx]!.find((c) => c.pc === rootPc);
+      if (!bassChoice) continue;
+
+      const picked: PlacementCandidate[] = [
+        {
+          stringIndex: bassChoice.stringIndex,
+          fret: bassChoice.fret,
+          pitch: bassChoice.pitch,
+          shifted: !desiredPitches.includes(bassChoice.pitch),
+          baseCost: 0,
+        },
+      ];
+      const coveredPcs = new Set<number>([bassChoice.pc]);
+
+      // Greedily fill adjacent higher strings, prioritizing uncovered chord tones
+      for (
+        let j = bassIdx + 1;
+        j < perStringChoices.length && picked.length < maxTargetNotes;
+        j++
+      ) {
+        const opts = perStringChoices[j]!;
+        if (opts.length === 0) continue;
+
+        let chosen = opts[0]!;
+        let chosenScore = Infinity;
+        for (const opt of opts) {
+          let sc = 0;
+          if (!coveredPcs.has(opt.pc)) sc -= 10; // strongly cover every chord tone
+          if (opt.fret === 0) sc -= 1.5;
+          sc += Math.abs(opt.fret - Math.max(1, windowStart)) * 0.5;
+          if (sc < chosenScore) {
+            chosenScore = sc;
+            chosen = opt;
+          }
+        }
+
+        picked.push({
+          stringIndex: chosen.stringIndex,
+          fret: chosen.fret,
+          pitch: chosen.pitch,
+          shifted: !desiredPitches.includes(chosen.pitch),
+          baseCost: 0,
+        });
+        coveredPcs.add(chosen.pc);
+      }
+
+      // Require every unique harmonic pitch class to be represented (up to string limit)
+      const requiredPcs = Math.min(targetPcs.size, targetStringCount);
+      if (coveredPcs.size < requiredPcs) continue;
+
+      const fretted = picked.map((p) => p.fret).filter((f) => f > 0);
+      const minFret = fretted.length > 0 ? Math.min(...fretted) : 0;
+      const maxFret = fretted.length > 0 ? Math.max(...fretted) : 0;
+      const span = maxFret - minFret;
+      if (span > (minFret >= 7 ? 4 : 3)) continue;
+
+      // Reject chords with huge internal string-skipping gaps
+      const strIndices = picked.map((p) => p.stringIndex).sort((a, b) => a - b);
+      let gapCount = 0;
+      for (let k = 1; k < strIndices.length; k++) {
+        gapCount += Math.max(0, strIndices[k]! - strIndices[k - 1]! - 1);
+      }
+
+      const center = fretted.length > 0 ? (minFret + maxFret) / 2 : 0;
+      let score = 0;
+      score += span * 2.2; // strongly prefer compact barre/open shapes
+      score += gapCount * 6.0; // contiguous adjacent strings only
+      score += Math.abs(center - anchorFret) * 0.9; // stay near previous hand position
+      score += Math.max(0, picked.length < 3 ? 4 : 0);
+      score += (maxTargetNotes - picked.length) * 1.4; // prefer full chord fullness when playable
+      if (windowStart === 0) score -= 1.8; // slight bonus for natural open chords
+      if (minFret > 7) score += (minFret - 7) * 0.5;
+
+      if (score < bestScore) {
+        bestScore = score;
+        bestVoicing = picked;
+      }
+    }
+  }
+
+  return bestVoicing;
+}
+
+/**
  * Mathematically remaps a track's `NoteEvent[]` onto `targetTuningInput` with an optional
  * `pitchShiftSemitones` offset (-12..+12):
  * - Target pitch for each note is `note.midiPitch + pitchShiftSemitones`.
@@ -554,9 +700,57 @@ export function remapNotesToTuning(
         }
       }
 
+      // Pass 3: Natural chord voicing fallback!
+      // If the exact-octave voicing is STILL too wide (impossible hand stretch) or missing,
+      // OR if a 3+ note chord stretches >= 4 frets when a compact natural open/barre shape exists
+      // with the exact same root & pitch classes, snap to the natural playable shape.
+      const shouldTryNaturalVoicing =
+        pitchedNotes.length >= 2 &&
+        (!best ||
+          best.frettedSpan > best.maxAllowedSpan ||
+          (pitchedNotes.length >= 3 && best.frettedSpan >= 4));
+
+      let naturalVoicing: PlacementCandidate[] | null = null;
+      if (shouldTryNaturalVoicing) {
+        const candidateVoicing = findNaturalChordVoicing(
+          pitchedNotes,
+          targetTuning,
+          pitchShiftSemitones,
+          anchorFret,
+          isBass,
+        );
+        if (candidateVoicing) {
+          const { frettedSpan: natSpan } = evaluateChordSpan(candidateVoicing, isBass);
+          if (!best || best.frettedSpan > best.maxAllowedSpan || natSpan < best.frettedSpan - 1) {
+            naturalVoicing = candidateVoicing;
+          }
+        }
+      }
+
       const clusterFrets: number[] = [];
 
-      if (best) {
+      if (naturalVoicing) {
+        // Assign the natural playable voicing cleanly onto the original note events
+        // (preserving root/bass, timing, velocity, and techniques; dropping only excess octave dupes).
+        for (let i = 0; i < naturalVoicing.length; i++) {
+          const placed = naturalVoicing[i]!;
+          const template = pitchedNotes[Math.min(i, pitchedNotes.length - 1)]!;
+          const origId = i < pitchedNotes.length ? pitchedNotes[i]!.id : `${template.id}-nat-${i}`;
+          if (placed.shifted) octaveShiftedCount += 1;
+          if (placed.fret > 0) clusterFrets.push(placed.fret);
+
+          resultById.set(origId, {
+            ...template,
+            id: origId,
+            stringIndex: placed.stringIndex,
+            fret: placed.fret,
+            midiPitch: placed.pitch,
+            noteName: midiToNoteName(placed.pitch),
+            slideTargetFret: null,
+            hammerPullTargetFret: null,
+          });
+        }
+      } else if (best) {
         for (let i = 0; i < pitchedNotes.length; i++) {
           const note = pitchedNotes[i]!;
           const placed = best.assignments[i]!;

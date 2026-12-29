@@ -218,4 +218,48 @@ describe('TuningRemapper', () => {
       expect(eStd[n.stringIndex]! + n.fret).toBe(n.midiPitch);
     }
   });
+
+  it('replaces impossible transposed open chords with natural barre/open shapes (Em -> Dm, G -> F)', () => {
+    // Open G chord (3 2 0 0 0 3) shifted -2 semitones -> F major ({F=5, A=9, C=0}, root F)
+    const gOpen = [
+      makeNote({ id: 'g1', stringIndex: 5, fret: 3, midiPitch: 43, startMs: 0 }),
+      makeNote({ id: 'g2', stringIndex: 4, fret: 2, midiPitch: 47, startMs: 0 }),
+      makeNote({ id: 'g3', stringIndex: 3, fret: 0, midiPitch: 50, startMs: 0 }),
+      makeNote({ id: 'g4', stringIndex: 2, fret: 0, midiPitch: 55, startMs: 0 }),
+      makeNote({ id: 'g5', stringIndex: 1, fret: 0, midiPitch: 59, startMs: 0 }),
+      makeNote({ id: 'g6', stringIndex: 0, fret: 3, midiPitch: 67, startMs: 0 }),
+    ];
+
+    const fRes = remapNotesToTuning(gOpen, eStd, -2);
+    const fFretted = fRes.notes.map((n) => n.fret).filter((f) => f > 0);
+    const fSpan = fFretted.length > 0 ? Math.max(...fFretted) - Math.min(...fFretted) : 0;
+    expect(fSpan).toBeLessThanOrEqual(3); // Playable barre F chord (span 2), never an impossible stretch!
+    expect(new Set(fRes.notes.map((n) => n.stringIndex)).size).toBe(fRes.notes.length);
+    const fPcs = new Set(fRes.notes.map((n) => n.midiPitch % 12));
+    expect(fPcs).toEqual(new Set([5, 9, 0])); // F, A, C
+    for (const n of fRes.notes) {
+      expect(eStd[n.stringIndex]! + n.fret).toBe(n.midiPitch);
+    }
+
+    // Open Em chord (0 2 2 0 0 0) shifted -2 semitones -> Dm ({D=2, F=5, A=9}, root D)
+    const emOpen = [
+      makeNote({ id: 'e1', stringIndex: 5, fret: 0, midiPitch: 40, startMs: 0 }),
+      makeNote({ id: 'e2', stringIndex: 4, fret: 2, midiPitch: 47, startMs: 0 }),
+      makeNote({ id: 'e3', stringIndex: 3, fret: 2, midiPitch: 52, startMs: 0 }),
+      makeNote({ id: 'e4', stringIndex: 2, fret: 0, midiPitch: 55, startMs: 0 }),
+      makeNote({ id: 'e5', stringIndex: 1, fret: 0, midiPitch: 59, startMs: 0 }),
+      makeNote({ id: 'e6', stringIndex: 0, fret: 0, midiPitch: 64, startMs: 0 }),
+    ];
+
+    const dmRes = remapNotesToTuning(emOpen, eStd, -2);
+    const dmFretted = dmRes.notes.map((n) => n.fret).filter((f) => f > 0);
+    const dmSpan = dmFretted.length > 0 ? Math.max(...dmFretted) - Math.min(...dmFretted) : 0;
+    expect(dmSpan).toBeLessThanOrEqual(3); // Playable Dm shape
+    expect(new Set(dmRes.notes.map((n) => n.stringIndex)).size).toBe(dmRes.notes.length);
+    const dmPcs = new Set(dmRes.notes.map((n) => n.midiPitch % 12));
+    expect(dmPcs).toEqual(new Set([2, 5, 9])); // D, F, A
+    for (const n of dmRes.notes) {
+      expect(eStd[n.stringIndex]! + n.fret).toBe(n.midiPitch);
+    }
+  });
 });
