@@ -12,6 +12,7 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "test:watch": "vitest",
+    "build:wasm": "node scripts/build-audio-wasm.mjs",
     "sync:songs": "node scripts/sync-blob-songs.mjs",
     "preview": "vite preview"
   },

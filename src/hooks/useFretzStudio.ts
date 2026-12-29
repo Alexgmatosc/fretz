@@ -3,7 +3,8 @@ import type {
   CameraPresetId,
   InstrumentModelId,
 } from '../components/fretboard3d/instrumentPresets';
-import { FallbackSynth } from '../core/audio/FallbackSynth';
+import { AudioEngineManager } from '../core/audio/AudioEngineManager';
+import type { AudioEngineMode, DspProfileOverride } from '../core/audio/types';
 import { AlphaTabBridge } from '../core/engine/AlphaTabBridge';
 import type { IAudioSynthEngine, IExternalAudioSync, IScoreEngine } from '../core/engine/contracts';
 import {
@@ -56,6 +57,10 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
   const bridgeRef = useRef<IScoreEngine | null>(null);
   const audioSyncRef = useRef<IExternalAudioSync | null>(null);
   const fallbackSynthRef = useRef<IAudioSynthEngine | null>(null);
+  const audioEngineRef = useRef<AudioEngineManager | null>(null);
+  const hybridMutedTrackRef = useRef<number | null>(null);
+  const audioSyncEnabledRef = useRef(false);
+  const fallbackSynthEnabledRef = useRef(false);
   const pendingFileBufferRef = useRef<{ fileName: string; buffer: ArrayBuffer } | null>(null);
 
   const isMobile = useIsMobile();
@@ -100,6 +105,50 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
   const showDiagnostics = useAppStore((s) => s.showDiagnostics);
   const setShowDiagnostics = useAppStore((s) => s.setShowDiagnostics);
 
+  const syncAudioRouting = useCallback(() => {
+    const bridge = bridgeRef.current;
+    const mgr = audioEngineRef.current;
+    if (!bridge || !mgr) return;
+
+    const state = useAppStore.getState();
+    const activeTrack = state.tracks.find((t) => t.index === state.selectedTrackIndex) ?? null;
+    const isGuitarOrBass =
+      activeTrack?.instrument === 'Guitar' || activeTrack?.instrument === 'Bass';
+    const shouldUseHybrid =
+      mgr.getActiveMode() === 'hybrid-wasm' &&
+      !audioSyncEnabledRef.current &&
+      !fallbackSynthEnabledRef.current &&
+      Boolean(activeTrack) &&
+      isGuitarOrBass;
+
+    if (shouldUseHybrid && activeTrack) {
+      if (
+        hybridMutedTrackRef.current !== null &&
+        hybridMutedTrackRef.current !== activeTrack.index
+      ) {
+        const prevTrack = state.tracks.find((t) => t.index === hybridMutedTrackRef.current);
+        bridge.setTrackMute(hybridMutedTrackRef.current, prevTrack?.isMuted ?? false);
+      }
+
+      const anySolo = state.tracks.some((t) => t.isSolo);
+      const isAudible = anySolo ? activeTrack.isSolo : !activeTrack.isMuted;
+
+      bridge.setTrackMute(activeTrack.index, true);
+      hybridMutedTrackRef.current = activeTrack.index;
+      mgr.setEnabled(isAudible);
+      mgr.setMasterVolume(Math.max(0.15, activeTrack.volume));
+    } else {
+      if (hybridMutedTrackRef.current !== null) {
+        const prevTrack = state.tracks.find((t) => t.index === hybridMutedTrackRef.current);
+        bridge.setTrackMute(hybridMutedTrackRef.current, prevTrack?.isMuted ?? false);
+        hybridMutedTrackRef.current = null;
+      }
+      if (!fallbackSynthEnabledRef.current) {
+        mgr.setEnabled(false);
+      }
+    }
+  }, []);
+
   // Hydrate user preferences & recent song history from IndexedDB on startup
   useEffect(() => {
     void (async () => {
@@ -111,19 +160,34 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
         playbackRef.dynamicBackgroundEnabled = prefs.dynamicBackgroundEnabled;
         useAppStore.getState().setDynamicBackgroundEnabled(prefs.dynamicBackgroundEnabled);
       }
+      if (prefs.audioEnginePreferred && audioEngineRef.current) {
+        if (prefs.audioEnginePreferred !== audioEngineRef.current.getSnapshot().preferredMode) {
+          void audioEngineRef.current.setPreferredMode(prefs.audioEnginePreferred);
+        }
+      }
       setSongHistory(history);
     })();
   }, []);
 
-  // Initialize alphaTab bridge, external AudioSyncEngine, and FallbackSynth
+  // Initialize alphaTab bridge, external AudioSyncEngine, and Hybrid WASM AudioEngineManager
   useEffect(() => {
     const host = alphaTabHostRef.current;
     if (!host) return;
 
     const audioEngine = new AudioSyncEngine();
     audioSyncRef.current = audioEngine;
-    const fallbackSynth = new FallbackSynth();
-    fallbackSynthRef.current = fallbackSynth;
+    const engineManager = new AudioEngineManager({
+      preferredMode: 'hybrid-wasm',
+      hybridOptions: { isMobile },
+    });
+    audioEngineRef.current = engineManager;
+    fallbackSynthRef.current = engineManager;
+
+    const unsubscribeEngine = engineManager.subscribe((snapshot) => {
+      useAppStore.getState().setAudioEngineSnapshot(snapshot);
+      syncAudioRouting();
+    });
+    void engineManager.init();
 
     const bridge = new AlphaTabBridge({
       container: host,
@@ -156,9 +220,13 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
           setPlaybackTrackData(data.notesByTrack[initialTrackIndex] ?? [], data.measures);
           wakeFrameScheduler(900);
 
+          hybridMutedTrackRef.current = null;
           useAppStore
             .getState()
             .setScoreLoaded(data.metadata, data.measures, data.tracks, noteCounts);
+          engineManager.setTrackContext(initialTrack ?? null);
+          engineManager.setTranspose(0);
+          syncAudioRouting();
 
           const pending = pendingFileBufferRef.current;
           const resolvedFileName =
@@ -244,14 +312,17 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     bridgeRef.current = bridge;
 
     return () => {
-      fallbackSynth.dispose();
+      unsubscribeEngine();
+      engineManager.dispose();
+      audioEngineRef.current = null;
       fallbackSynthRef.current = null;
+      hybridMutedTrackRef.current = null;
       audioEngine.dispose();
       audioSyncRef.current = null;
       bridge.dispose();
       bridgeRef.current = null;
     };
-  }, [alphaTabHostRef]);
+  }, [alphaTabHostRef, isMobile, syncAudioRouting]);
 
   // Centralized studio keyboard shortcuts (extracted into dedicated hook)
   useStudioKeyboardShortcuts({
@@ -380,23 +451,29 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     bridgeRef.current?.loadSoundFontUrl(base.url, false);
   }, []);
 
-  const handleLoadExternalAudio = useCallback(async (file: File) => {
-    const engine = audioSyncRef.current;
-    if (!engine) return;
-    try {
-      const nextState = await engine.loadFile(file);
-      engine.setPlaybackRate(useAppStore.getState().playbackSpeed);
-      setAudioSyncState(nextState);
-      bridgeRef.current?.setMasterVolume(nextState.enabled ? 0 : 1);
-      engine.syncToSongMs(playbackRef.currentMs, playbackRef.isPlaying, true);
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : 'Unable to load external audio.';
-      useAppStore.getState().setError(msg);
-    }
-  }, []);
+  const handleLoadExternalAudio = useCallback(
+    async (file: File) => {
+      const engine = audioSyncRef.current;
+      if (!engine) return;
+      try {
+        const nextState = await engine.loadFile(file);
+        engine.setPlaybackRate(useAppStore.getState().playbackSpeed);
+        audioSyncEnabledRef.current = nextState.enabled;
+        setAudioSyncState(nextState);
+        syncAudioRouting();
+        bridgeRef.current?.setMasterVolume(nextState.enabled ? 0 : 1);
+        engine.syncToSongMs(playbackRef.currentMs, playbackRef.isPlaying, true);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : 'Unable to load external audio.';
+        useAppStore.getState().setError(msg);
+      }
+    },
+    [syncAudioRouting],
+  );
 
   const handleUnloadExternalAudio = useCallback(() => {
     audioSyncRef.current?.unload();
+    audioSyncEnabledRef.current = false;
     setAudioSyncState({
       fileName: null,
       durationSec: 0,
@@ -404,19 +481,25 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
       offsetMs: 0,
       volume: 1.0,
     });
+    syncAudioRouting();
     bridgeRef.current?.setMasterVolume(1);
-  }, []);
+  }, [syncAudioRouting]);
 
-  const handleToggleExternalAudio = useCallback((enabled: boolean) => {
-    const engine = audioSyncRef.current;
-    if (!engine) return;
-    engine.setEnabled(enabled);
-    setAudioSyncState(engine.getState());
-    bridgeRef.current?.setMasterVolume(enabled ? 0 : 1);
-    if (enabled) {
-      engine.syncToSongMs(playbackRef.currentMs, playbackRef.isPlaying, true);
-    }
-  }, []);
+  const handleToggleExternalAudio = useCallback(
+    (enabled: boolean) => {
+      const engine = audioSyncRef.current;
+      if (!engine) return;
+      engine.setEnabled(enabled);
+      audioSyncEnabledRef.current = enabled;
+      setAudioSyncState(engine.getState());
+      syncAudioRouting();
+      bridgeRef.current?.setMasterVolume(enabled ? 0 : 1);
+      if (enabled) {
+        engine.syncToSongMs(playbackRef.currentMs, playbackRef.isPlaying, true);
+      }
+    },
+    [syncAudioRouting],
+  );
 
   const handleAudioOffsetChange = useCallback((offsetMs: number) => {
     const engine = audioSyncRef.current;
@@ -581,35 +664,41 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     setIsDragging(false);
   }, []);
 
-  const handleSelectTrack = useCallback((trackIndex: number) => {
-    playbackRef.selectedTrackIndex = trackIndex;
-    const loaded = bridgeRef.current?.getLoadedScore();
-    if (loaded) {
-      bridgeRef.current?.setTrackNotesOverride(trackIndex, null);
-      bridgeRef.current?.setTranspose(0);
-      useAppStore.getState().setTransposeSemitones(0);
-      useAppStore.getState().setTuningAdaptation({
-        tuningMode: 'original',
-        targetTuningPresetId: null,
-        effectiveTuning: null,
-        effectiveStringCount: null,
-        octaveShiftedCount: 0,
-      });
-      setPlaybackTrackData(loaded.notesByTrack[trackIndex] ?? [], loaded.measures);
-      const nextTrack = loaded.tracks.find((t) => t.index === trackIndex);
-      if (nextTrack?.instrument === 'Bass') {
-        setInstrumentModel((nextTrack.stringCount ?? 4) === 4 ? 'jazz-bass-glb' : 'fender-pbass');
-      } else if ((nextTrack?.stringCount ?? 6) !== 6) {
-        setInstrumentModel('ltd-te200');
-      } else {
-        setInstrumentModel((prev) =>
-          prev === 'fender-pbass' || prev === 'jazz-bass-glb' ? 'strat-red-glb' : prev,
-        );
+  const handleSelectTrack = useCallback(
+    (trackIndex: number) => {
+      playbackRef.selectedTrackIndex = trackIndex;
+      const loaded = bridgeRef.current?.getLoadedScore();
+      if (loaded) {
+        bridgeRef.current?.setTrackNotesOverride(trackIndex, null);
+        bridgeRef.current?.setTranspose(0);
+        useAppStore.getState().setTransposeSemitones(0);
+        useAppStore.getState().setTuningAdaptation({
+          tuningMode: 'original',
+          targetTuningPresetId: null,
+          effectiveTuning: null,
+          effectiveStringCount: null,
+          octaveShiftedCount: 0,
+        });
+        setPlaybackTrackData(loaded.notesByTrack[trackIndex] ?? [], loaded.measures);
+        const nextTrack = loaded.tracks.find((t) => t.index === trackIndex);
+        if (nextTrack?.instrument === 'Bass') {
+          setInstrumentModel((nextTrack.stringCount ?? 4) === 4 ? 'jazz-bass-glb' : 'fender-pbass');
+        } else if ((nextTrack?.stringCount ?? 6) !== 6) {
+          setInstrumentModel('ltd-te200');
+        } else {
+          setInstrumentModel((prev) =>
+            prev === 'fender-pbass' || prev === 'jazz-bass-glb' ? 'strat-red-glb' : prev,
+          );
+        }
+        audioEngineRef.current?.setTrackContext(nextTrack ?? null);
+        audioEngineRef.current?.setTranspose(0);
       }
-    }
-    useAppStore.getState().setSelectedTrackIndex(trackIndex);
-    bridgeRef.current?.selectTrack(trackIndex);
-  }, []);
+      useAppStore.getState().setSelectedTrackIndex(trackIndex);
+      bridgeRef.current?.selectTrack(trackIndex);
+      syncAudioRouting();
+    },
+    [syncAudioRouting],
+  );
 
   const applyTuningAndPitch = useCallback((presetId: string | null, pitchSemitones: number) => {
     const bridge = bridgeRef.current;
@@ -675,20 +764,37 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     [applyTuningAndPitch],
   );
 
-  const handleToggleMute = useCallback((trackIndex: number, nextMuted: boolean) => {
-    bridgeRef.current?.setTrackMute(trackIndex, nextMuted);
-    useAppStore.getState().updateTrackState(trackIndex, { isMuted: nextMuted });
-  }, []);
+  const handleToggleMute = useCallback(
+    (trackIndex: number, nextMuted: boolean) => {
+      useAppStore.getState().updateTrackState(trackIndex, { isMuted: nextMuted });
+      if (hybridMutedTrackRef.current === trackIndex) {
+        syncAudioRouting();
+      } else {
+        bridgeRef.current?.setTrackMute(trackIndex, nextMuted);
+      }
+    },
+    [syncAudioRouting],
+  );
 
-  const handleToggleSolo = useCallback((trackIndex: number, nextSolo: boolean) => {
-    bridgeRef.current?.setTrackSolo(trackIndex, nextSolo);
-    useAppStore.getState().updateTrackState(trackIndex, { isSolo: nextSolo });
-  }, []);
+  const handleToggleSolo = useCallback(
+    (trackIndex: number, nextSolo: boolean) => {
+      bridgeRef.current?.setTrackSolo(trackIndex, nextSolo);
+      useAppStore.getState().updateTrackState(trackIndex, { isSolo: nextSolo });
+      syncAudioRouting();
+    },
+    [syncAudioRouting],
+  );
 
-  const handleVolumeChange = useCallback((trackIndex: number, volume: number) => {
-    bridgeRef.current?.setTrackVolume(trackIndex, volume);
-    useAppStore.getState().updateTrackState(trackIndex, { volume });
-  }, []);
+  const handleVolumeChange = useCallback(
+    (trackIndex: number, volume: number) => {
+      bridgeRef.current?.setTrackVolume(trackIndex, volume);
+      useAppStore.getState().updateTrackState(trackIndex, { volume });
+      if (hybridMutedTrackRef.current === trackIndex) {
+        syncAudioRouting();
+      }
+    },
+    [syncAudioRouting],
+  );
 
   const handleSpeedChange = useCallback((speed: number) => {
     playbackRef.playbackSpeed = speed;
@@ -794,32 +900,53 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     const synth = fallbackSynthRef.current;
     synth?.unlock();
     const state = useAppStore.getState();
-    if (isMobile && !state.soundFontReady && !fallbackSynthEnabled && !audioSyncState.enabled) {
-      synth?.setEnabled(true);
+    if (
+      isMobile &&
+      !state.soundFontReady &&
+      !fallbackSynthEnabled &&
+      !audioSyncState.enabled &&
+      audioEngineRef.current?.getActiveMode() !== 'hybrid-wasm'
+    ) {
+      audioEngineRef.current?.setFallbackSynthEnabled(true);
+      fallbackSynthEnabledRef.current = true;
       setFallbackSynthEnabled(true);
       setFallbackAutoEnabled(true);
+      syncAudioRouting();
       bridgeRef.current?.setMasterVolume(0);
     }
     bridgeRef.current?.playPause();
-  }, [audioSyncState.enabled, fallbackSynthEnabled, isMobile]);
+  }, [audioSyncState.enabled, fallbackSynthEnabled, isMobile, syncAudioRouting]);
 
   const handleToggleFallbackSynth = useCallback(
     (enabled: boolean) => {
-      fallbackSynthRef.current?.setEnabled(enabled);
+      audioEngineRef.current?.setFallbackSynthEnabled(enabled);
+      fallbackSynthEnabledRef.current = enabled;
       setFallbackSynthEnabled(enabled);
       setFallbackAutoEnabled(false);
+      syncAudioRouting();
       if (enabled) {
         bridgeRef.current?.setMasterVolume(0);
       } else if (!audioSyncState.enabled) {
         bridgeRef.current?.setMasterVolume(1);
       }
     },
-    [audioSyncState.enabled],
+    [audioSyncState.enabled, syncAudioRouting],
   );
+
+  const handleAudioEngineModeChange = useCallback((mode: AudioEngineMode) => {
+    void saveUserPreferences({ audioEnginePreferred: mode });
+    void audioEngineRef.current?.setPreferredMode(mode);
+  }, []);
+
+  const handleDspProfileOverrideChange = useCallback((override: DspProfileOverride) => {
+    useAppStore.getState().setDspProfileOverride(override);
+    audioEngineRef.current?.setDspProfileOverride(override);
+  }, []);
 
   const handleStop = useCallback(() => {
     bridgeRef.current?.stop();
     audioSyncRef.current?.stop();
+    audioEngineRef.current?.allNotesOff();
   }, []);
 
   const handleCaptureAudioStream = useCallback(() => {
@@ -950,6 +1077,8 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     handleSeekMs,
     handlePlayPause,
     handleToggleFallbackSynth,
+    handleAudioEngineModeChange,
+    handleDspProfileOverrideChange,
     handleStop,
     handleCaptureAudioStream,
     handleExportAudioRangePcm,
