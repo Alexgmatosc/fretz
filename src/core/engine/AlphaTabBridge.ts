@@ -39,7 +39,7 @@ export class AlphaTabBridge implements IScoreEngine {
   private scoreNoteById = new Map<string, model.Note>();
   private mutatedScoreNotes = new Map<
     model.Note,
-    { fret: number; octave: number; playbackVelocity: number | null }
+    { fret: number; string: number; octave: number; playbackVelocity: number | null }
   >();
   private pendingMidiReloadUnsub: (() => void) | null = null;
   private currentTransposeSemitones = 0;
@@ -406,6 +406,7 @@ export class AlphaTabBridge implements IScoreEngine {
     if (!this.mutatedScoreNotes.has(note)) {
       this.mutatedScoreNotes.set(note, {
         fret: note.fret,
+        string: note.string,
         octave: note.octave,
         playbackVelocity: note.playbackVelocity,
       });
@@ -419,7 +420,34 @@ export class AlphaTabBridge implements IScoreEngine {
       visited.add(cursor);
       this.snapshotAlphaNote(cursor);
       if (cursor.isStringed) {
-        cursor.fret += pitchDelta;
+        const nextFret = cursor.fret + pitchDelta;
+        if (nextFret >= 0) {
+          cursor.fret = nextFret;
+        } else {
+          // Guard against negative frets when re-voicing shifts a note down an octave:
+          // move to the closest lower-pitched string that yields fret >= 0 for the exact target pitch.
+          const tuning = cursor.beat?.voice?.bar?.staff?.tuning;
+          let reassigned = false;
+          if (tuning && tuning.length > 0 && cursor.string > 0) {
+            const currentOpenIdx = Math.max(
+              0,
+              Math.min(tuning.length - 1, tuning.length - cursor.string),
+            );
+            const targetPitch = tuning[currentOpenIdx]! + cursor.fret + pitchDelta;
+            for (let i = currentOpenIdx + 1; i < tuning.length; i++) {
+              const candidateFret = targetPitch - tuning[i]!;
+              if (candidateFret >= 0) {
+                cursor.string = tuning.length - i;
+                cursor.fret = candidateFret;
+                reassigned = true;
+                break;
+              }
+            }
+          }
+          if (!reassigned) {
+            cursor.fret = 0;
+          }
+        }
       } else if (cursor.isPiano) {
         cursor.octave += Math.round(pitchDelta / 12);
       }
@@ -498,6 +526,7 @@ export class AlphaTabBridge implements IScoreEngine {
     let needsMidiReload = this.mutatedScoreNotes.size > 0;
     for (const [alphaNote, orig] of this.mutatedScoreNotes.entries()) {
       alphaNote.fret = orig.fret;
+      alphaNote.string = orig.string;
       alphaNote.octave = orig.octave;
       alphaNote.playbackVelocity = orig.playbackVelocity;
     }

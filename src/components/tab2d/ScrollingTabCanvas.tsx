@@ -100,14 +100,20 @@ export function ScrollingTabCanvas({
 
   const loopStartMeasure = useAppStore((s) => s.loopStartMeasure);
   const loopEndMeasure = useAppStore((s) => s.loopEndMeasure);
+  const capoFret = useAppStore((s) => s.capoFret);
   const loopRef = useRef<{ start: number | null; end: number | null }>({
     start: loopStartMeasure,
     end: loopEndMeasure,
   });
+  const capoRef = useRef<number>(capoFret);
   useEffect(() => {
     loopRef.current = { start: loopStartMeasure, end: loopEndMeasure };
     wakeFrameScheduler(200);
   }, [loopStartMeasure, loopEndMeasure]);
+  useEffect(() => {
+    capoRef.current = capoFret;
+    wakeFrameScheduler(200);
+  }, [capoFret]);
 
   const interactive = Boolean(!transparent && !renderNowRef && onSeekMs);
   const [isDragging, setIsDragging] = useState(false);
@@ -349,6 +355,7 @@ export function ScrollingTabCanvas({
     let lastDrawnPlaying = false;
     let lastDrawnTrackLen = -1;
     let lastDrawnUpdatedAt = -1;
+    let lastDrawnCapo = capoRef.current;
 
     // Reusable per-string tracker (avoids allocating `new Map()` every frame!)
     const lastNoteByString: Array<{ note: NoteEvent; x: number; y: number } | null> = Array.from(
@@ -609,13 +616,15 @@ export function ScrollingTabCanvas({
         }
 
         // Note pill / cutout with layered translucent halo glow (zero `ctx.shadowBlur` cost!)
+        const activeCapo = capoRef.current;
+        const displayFret = activeCapo > 0 ? Math.max(0, note.fret - activeCapo) : note.fret;
         const displayLabel = note.isMuted
           ? 'X'
           : note.isHarmonic
-            ? `<${note.fret}>`
+            ? `<${displayFret}>`
             : note.isGhost
-              ? `(${note.fret})`
-              : String(note.fret);
+              ? `(${displayFret})`
+              : String(displayFret);
         const pillW = Math.max(21, displayLabel.length * 8 + 9);
         const pillH = 19;
         const pillX = x - pillW * 0.5;
@@ -651,7 +660,7 @@ export function ScrollingTabCanvas({
         }
 
         ctx.fillStyle = isActive
-          ? note.fret === 0 || note.isMuted
+          ? displayFret === 0 || note.isMuted
             ? '#ffffff'
             : '#09090b'
           : '#f8fafc';
@@ -667,6 +676,24 @@ export function ScrollingTabCanvas({
         ctx.clearRect(0, 0, LEFT_RAIL_WIDTH, height);
       }
       ctx.drawImage(staticRailCanvas, 0, 0, LEFT_RAIL_WIDTH + 2, height);
+
+      // 6b. Compact CAPO badge pinned inside the left rail when capo is active
+      if (capoRef.current > 0) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.2)';
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.65)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(3, 4, LEFT_RAIL_WIDTH - 6, 13, 3.5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#bae6fd';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = '800 7.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.fillText(`C${capoRef.current}`, LEFT_RAIL_WIDTH * 0.5, 10.8);
+        ctx.restore();
+      }
     };
 
     if (renderNowRef) {
@@ -684,13 +711,15 @@ export function ScrollingTabCanvas({
         Math.abs(frame.currentMs - lastDrawnCurrentMs) > 0.2 ||
         frame.isPlaying !== lastDrawnPlaying ||
         trackNotes.length !== lastDrawnTrackLen ||
-        frame.lastUpdatedAt !== lastDrawnUpdatedAt;
+        frame.lastUpdatedAt !== lastDrawnUpdatedAt ||
+        capoRef.current !== lastDrawnCapo;
 
       if (stateChanged) {
         lastDrawnCurrentMs = frame.currentMs;
         lastDrawnPlaying = frame.isPlaying;
         lastDrawnTrackLen = trackNotes.length;
         lastDrawnUpdatedAt = frame.lastUpdatedAt;
+        lastDrawnCapo = capoRef.current;
         drawFrame(frame.currentMs, frame.isPlaying);
       }
     }, 500);

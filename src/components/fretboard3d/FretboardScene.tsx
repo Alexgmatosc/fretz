@@ -11,6 +11,7 @@ import { subscribeFrame, wakeFrameScheduler } from '../../store/frameScheduler';
 import { saveUserPreferences } from '../../store/persistence';
 import { getInterpolatedCurrentMs, playbackRef } from '../../store/playbackRef';
 import { useAppStore } from '../../store/useAppStore';
+import { CapoBar3D } from './CapoBar3D';
 import { DynamicStrings } from './DynamicStrings';
 import { FretNumbers } from './FretNumbers';
 import { GlbGuitarModel } from './GlbGuitarModel';
@@ -572,6 +573,7 @@ export function FretboardScene({
   const [isPortraitViewport, setIsPortraitViewport] = useState<boolean>(getIsPortraitViewport);
   const dynamicBgEnabled = useAppStore((s) => s.dynamicBackgroundEnabled);
   const setDynamicBgEnabled = useAppStore((s) => s.setDynamicBackgroundEnabled);
+  const capoFret = useAppStore((s) => s.capoFret);
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const handleToggleDynamicBg = useCallback(() => {
@@ -825,6 +827,7 @@ export function FretboardScene({
                 </>
               )}
               <DynamicStrings stringCount={stringCount} preset={preset} />
+              {capoFret > 0 && <CapoBar3D capoFret={capoFret} stringCount={stringCount} />}
               <NoteMarkers stringCount={stringCount} />
               <LeapingCometOrbs stringCount={stringCount} />
               <FretNumbers

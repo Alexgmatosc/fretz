@@ -18,7 +18,11 @@ import {
   DEFAULT_SOUNDFONT,
   isSupportedSoundFontFile,
 } from '../core/engine/soundFonts';
-import { findTuningPresetById, remapNotesToTuning } from '../core/music/TuningRemapper';
+import {
+  findTuningPresetById,
+  remapNotesToTuning,
+  suggestOptimalCapo,
+} from '../core/music/TuningRemapper';
 import { extractPercussionHits } from '../core/music/PercussionAnalyzer';
 import {
   buildSongId,
@@ -159,6 +163,26 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
           useAppStore
             .getState()
             .setScoreLoaded(data.metadata, data.measures, data.tracks, noteCounts);
+
+          // Precompute smart capo suggestion for the initial guitar track
+          if (initialTrack && initialTrack.instrument !== 'Bass') {
+            const initialNotes = data.notesByTrack[initialTrackIndex] ?? [];
+            const suggested = suggestOptimalCapo(initialNotes, initialTrack.tuning, 0);
+            useAppStore.getState().setTuningAdaptation({
+              tuningMode: 'original',
+              targetTuningPresetId: null,
+              effectiveTuning: null,
+              effectiveStringCount: null,
+              octaveShiftedCount: 0,
+              revoicedChordCount: 0,
+              barreChordCount: 0,
+              openVoicingRatio: 0,
+              capoEnabled: false,
+              capoAuto: true,
+              capoFret: 0,
+              suggestedCapoFret: suggested,
+            });
+          }
 
           const pending = pendingFileBufferRef.current;
           const resolvedFileName =
@@ -588,15 +612,27 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
       bridgeRef.current?.setTrackNotesOverride(trackIndex, null);
       bridgeRef.current?.setTranspose(0);
       useAppStore.getState().setTransposeSemitones(0);
+      const nextTrack = loaded.tracks.find((t) => t.index === trackIndex);
+      const isNextBass = nextTrack?.instrument === 'Bass';
+      const suggested =
+        nextTrack && !isNextBass
+          ? suggestOptimalCapo(loaded.notesByTrack[trackIndex] ?? [], nextTrack.tuning, 0)
+          : 0;
       useAppStore.getState().setTuningAdaptation({
         tuningMode: 'original',
         targetTuningPresetId: null,
         effectiveTuning: null,
         effectiveStringCount: null,
         octaveShiftedCount: 0,
+        revoicedChordCount: 0,
+        barreChordCount: 0,
+        openVoicingRatio: 0,
+        capoEnabled: false,
+        capoAuto: true,
+        capoFret: 0,
+        suggestedCapoFret: suggested,
       });
       setPlaybackTrackData(loaded.notesByTrack[trackIndex] ?? [], loaded.measures);
-      const nextTrack = loaded.tracks.find((t) => t.index === trackIndex);
       if (nextTrack?.instrument === 'Bass') {
         setInstrumentModel((nextTrack.stringCount ?? 4) === 4 ? 'jazz-bass-glb' : 'fender-pbass');
       } else if ((nextTrack?.stringCount ?? 6) !== 6) {
@@ -611,53 +647,127 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     bridgeRef.current?.selectTrack(trackIndex);
   }, []);
 
-  const applyTuningAndPitch = useCallback((presetId: string | null, pitchSemitones: number) => {
-    const bridge = bridgeRef.current;
-    const loaded = bridge?.getLoadedScore();
-    const state = useAppStore.getState();
-    const trackIdx = state.selectedTrackIndex;
-    const activeTrack = loaded?.tracks.find((t) => t.index === trackIdx);
-    if (!bridge || !loaded || !activeTrack) return;
+  const applyTuningAndPitch = useCallback(
+    (
+      presetId: string | null,
+      pitchSemitones: number,
+      capoOverrides?: { enabled?: boolean; auto?: boolean; fret?: number },
+    ) => {
+      const bridge = bridgeRef.current;
+      const loaded = bridge?.getLoadedScore();
+      const state = useAppStore.getState();
+      const trackIdx = state.selectedTrackIndex;
+      const activeTrack = loaded?.tracks.find((t) => t.index === trackIdx);
+      if (!bridge || !loaded || !activeTrack) return;
 
-    const clampedPitch = Math.max(-12, Math.min(12, Math.round(pitchSemitones)));
-    const originalNotes = loaded.notesByTrack[trackIdx] ?? [];
+      const isBass = activeTrack.instrument === 'Bass';
+      const clampedPitch = Math.max(-12, Math.min(12, Math.round(pitchSemitones)));
+      const originalNotes = loaded.notesByTrack[trackIdx] ?? [];
+      const preset = presetId ? findTuningPresetById(presetId) : null;
+      const targetTuning = preset ? preset.tuning : activeTrack.tuning;
 
-    if (!presetId && clampedPitch === 0) {
-      bridge.setTranspose(0);
-      fallbackSynthRef.current?.setTranspose(0);
-      bridge.setTrackNotesOverride(trackIdx, null, 0);
-      setPlaybackTrackData(originalNotes, loaded.measures);
-      state.setTransposeSemitones(0);
-      state.setTuningAdaptation({
-        tuningMode: 'original',
-        targetTuningPresetId: null,
-        effectiveTuning: null,
-        effectiveStringCount: null,
-        octaveShiftedCount: 0,
+      const nextCapoEnabled = isBass ? false : (capoOverrides?.enabled ?? state.capoEnabled);
+      const nextCapoAuto = isBass ? true : (capoOverrides?.auto ?? state.capoAuto);
+      const manualCapoFret = isBass
+        ? 0
+        : Math.max(0, Math.min(9, Math.round(capoOverrides?.fret ?? state.capoFret)));
+
+      const suggestedCapoFret = isBass
+        ? 0
+        : suggestOptimalCapo(originalNotes, targetTuning, clampedPitch);
+      const resolvedCapoFret = nextCapoEnabled
+        ? nextCapoAuto
+          ? suggestedCapoFret
+          : manualCapoFret
+        : 0;
+
+      if (!presetId && clampedPitch === 0 && resolvedCapoFret === 0) {
+        bridge.setTranspose(0);
+        fallbackSynthRef.current?.setTranspose(0);
+        bridge.setTrackNotesOverride(trackIdx, null, 0);
+        setPlaybackTrackData(originalNotes, loaded.measures);
+        state.setTransposeSemitones(0);
+        state.setTuningAdaptation({
+          tuningMode: 'original',
+          targetTuningPresetId: null,
+          effectiveTuning: null,
+          effectiveStringCount: null,
+          octaveShiftedCount: 0,
+          revoicedChordCount: 0,
+          barreChordCount: 0,
+          openVoicingRatio: 0,
+          capoEnabled: nextCapoEnabled,
+          capoAuto: nextCapoAuto,
+          capoFret: 0,
+          suggestedCapoFret,
+        });
+        return;
+      }
+
+      const result = remapNotesToTuning(originalNotes, targetTuning, clampedPitch, {
+        capoFret: resolvedCapoFret,
+        skipCapoSuggestion: true,
       });
-      return;
-    }
+      bridge.setTranspose(clampedPitch);
+      fallbackSynthRef.current?.setTranspose(clampedPitch);
+      bridge.setTrackNotesOverride(trackIdx, result.notes, clampedPitch);
+      setPlaybackTrackData(result.notes, loaded.measures);
+      state.setTransposeSemitones(clampedPitch);
+      state.setTuningAdaptation({
+        tuningMode: 'remap-frets',
+        targetTuningPresetId: presetId,
+        effectiveTuning: preset ? result.targetTuning : null,
+        effectiveStringCount: preset ? result.targetStringCount : null,
+        octaveShiftedCount: result.octaveShiftedCount,
+        revoicedChordCount: result.revoicedChordCount,
+        barreChordCount: result.barreChordCount,
+        openVoicingRatio: result.openVoicingRatio,
+        capoEnabled: nextCapoEnabled,
+        capoAuto: nextCapoAuto,
+        capoFret: result.capoFret,
+        suggestedCapoFret,
+      });
+      if (preset && result.targetStringCount !== 6 && !preset.isBass) {
+        setInstrumentModel('ltd-te200');
+      }
+    },
+    [],
+  );
 
-    const preset = presetId ? findTuningPresetById(presetId) : null;
-    const targetTuning = preset ? preset.tuning : activeTrack.tuning;
+  const handleCapoEnabledChange = useCallback(
+    (enabled: boolean) => {
+      const state = useAppStore.getState();
+      applyTuningAndPitch(state.targetTuningPresetId, state.transposeSemitones, {
+        enabled,
+        auto: enabled ? state.capoAuto : true,
+      });
+    },
+    [applyTuningAndPitch],
+  );
 
-    const result = remapNotesToTuning(originalNotes, targetTuning, clampedPitch);
-    bridge.setTranspose(clampedPitch);
-    fallbackSynthRef.current?.setTranspose(clampedPitch);
-    bridge.setTrackNotesOverride(trackIdx, result.notes, clampedPitch);
-    setPlaybackTrackData(result.notes, loaded.measures);
-    state.setTransposeSemitones(clampedPitch);
-    state.setTuningAdaptation({
-      tuningMode: 'remap-frets',
-      targetTuningPresetId: presetId,
-      effectiveTuning: preset ? result.targetTuning : null,
-      effectiveStringCount: preset ? result.targetStringCount : null,
-      octaveShiftedCount: result.octaveShiftedCount,
-    });
-    if (preset && result.targetStringCount !== 6 && !preset.isBass) {
-      setInstrumentModel('ltd-te200');
-    }
-  }, []);
+  const handleCapoAutoChange = useCallback(
+    (auto: boolean) => {
+      const state = useAppStore.getState();
+      applyTuningAndPitch(state.targetTuningPresetId, state.transposeSemitones, {
+        enabled: true,
+        auto,
+      });
+    },
+    [applyTuningAndPitch],
+  );
+
+  const handleCapoFretChange = useCallback(
+    (fret: number) => {
+      const state = useAppStore.getState();
+      const clamped = Math.max(0, Math.min(9, Math.round(fret)));
+      applyTuningAndPitch(state.targetTuningPresetId, state.transposeSemitones, {
+        enabled: true,
+        auto: false,
+        fret: clamped,
+      });
+    },
+    [applyTuningAndPitch],
+  );
 
   const handleTargetTuningChange = useCallback(
     (presetId: string | null) => {
@@ -936,6 +1046,9 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     handleSelectTrack,
     handleTargetTuningChange,
     handleTransposeChange,
+    handleCapoEnabledChange,
+    handleCapoAutoChange,
+    handleCapoFretChange,
     handleToggleMute,
     handleToggleSolo,
     handleVolumeChange,
