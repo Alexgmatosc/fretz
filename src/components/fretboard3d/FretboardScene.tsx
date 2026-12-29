@@ -86,47 +86,78 @@ float ditherNoise(vec2 p) {
   return (n - 0.5) / 255.0;
 }
 
-float radialOrb(vec2 uv, vec2 center, float radius, float aspect) {
+float softBlob(vec2 uv, vec2 center, float radius, float aspect) {
   vec2 d = (uv - center) * vec2(aspect, 1.0);
-  float dist = length(d) / max(0.08, radius);
-  float falloff = smoothstep(1.0, 0.0, dist);
-  return falloff * falloff;
+  float dist = length(d) / max(0.1, radius);
+  float f = 1.0 - smoothstep(0.0, 1.0, dist);
+  return f * f * (3.0 - 2.0 * f);
 }
 
 void main() {
-  // Subtle rotating linear base gradient matching the 4-stop studio palette
-  float ang = 2.234 + sin(uPhase * 0.35) * 0.314;
+  // 1. Subtle liquid domain warp so gradients bend organically with real depth
+  float t = uPhase;
+  vec2 warpSlow = vec2(
+    sin(vUv.y * 2.4 + t * 0.42) * 0.08 + cos(vUv.x * 1.9 - t * 0.31) * 0.05,
+    cos(vUv.x * 2.3 + t * 0.37) * 0.08 + sin(vUv.y * 2.1 + t * 0.29) * 0.05
+  );
+  vec2 warpNear = vec2(
+    sin(vUv.y * 3.8 - t * 0.68 + warpSlow.x * 4.0) * 0.045,
+    cos(vUv.x * 3.5 + t * 0.59 + warpSlow.y * 4.0) * 0.045
+  );
+
+  vec2 uvDeep = vUv + warpSlow;
+  vec2 uvMid = vUv + warpSlow * 0.65 + warpNear;
+
+  // Harmonize orb hues closer to the base palette for rich, tonal depth (never garish)
+  vec3 toneDeep = mix(uBaseStart, uBaseEnd, 0.45);
+  vec3 toneA = mix(uBaseEnd, uOrbA, 0.46 + uIntensity * 0.16);
+  vec3 toneB = mix(uBaseStart, uOrbB, 0.42 + uIntensity * 0.15);
+  vec3 toneC = mix(uBaseEnd, uOrbC, 0.38 + uIntensity * 0.14);
+  vec3 toneMist = mix(toneA, toneB, 0.5) * 1.12;
+
+  // 2. Deep drifting base gradient (slow rotating tonal foundation)
+  float ang = 2.1 + sin(t * 0.32) * 0.55;
   vec2 dir = vec2(cos(ang), sin(ang));
-  float gradT = clamp(dot(vUv - 0.5, dir) + 0.5, 0.0, 1.0);
-  vec3 col = mix(uBaseStart, uBaseEnd, gradT);
+  float gradT = clamp(dot(uvDeep - 0.5, dir) + 0.5, 0.0, 1.0);
+  vec3 col = mix(uBaseStart, uBaseEnd, smoothstep(0.0, 1.0, gradT));
 
-  // Smoothly drifting volumetric aurora lights
-  float travel = 0.11 + uIntensity * 0.14;
-  float breath = 0.06 + uIntensity * 0.09;
+  // 3. Mid-depth drifting tonal clouds (wide, fluid orbits with parallax)
+  float travel = 0.24 + uIntensity * 0.16;
+  float breath = 0.10 + uIntensity * 0.09;
 
-  vec2 cA = vec2(0.24 + sin(uPhase * 0.72) * travel, 0.72 - cos(uPhase * 0.54) * travel * 0.85);
-  vec2 cB = vec2(0.76 + cos(uPhase * 0.61 + 1.9) * travel, 0.28 - sin(uPhase * 0.83 + 0.8) * travel * 0.85);
-  vec2 cC = vec2(0.52 + sin(uPhase * 0.91 + 3.7) * travel * 0.95, 0.54 - cos(uPhase * 0.67 + 2.4) * travel * 0.8);
+  vec2 cA = vec2(0.28 + sin(t * 0.64) * travel, 0.68 + cos(t * 0.49 + 0.6) * travel * 0.85);
+  vec2 cB = vec2(0.74 + cos(t * 0.53 + 1.8) * travel, 0.34 + sin(t * 0.71 + 0.9) * travel * 0.85);
+  vec2 cC = vec2(0.50 + sin(t * 0.78 + 3.4) * travel * 1.05, 0.52 + cos(t * 0.61 + 2.3) * travel * 0.9);
+  vec2 cD = vec2(0.45 + cos(t * 0.41 + 4.7) * travel * 1.1, 0.46 + sin(t * 0.46 + 1.4) * travel * 0.9);
 
-  float rA = 0.64 + sin(uPhase * 1.1) * breath;
-  float rB = 0.68 + cos(uPhase * 1.35 + 1.1) * breath;
-  float rC = 0.58 + sin(uPhase * 1.65 + 2.2) * breath;
+  float rA = 0.78 + sin(t * 0.95) * breath;
+  float rB = 0.82 + cos(t * 1.12 + 1.1) * breath;
+  float rC = 0.72 + sin(t * 1.28 + 2.4) * breath;
+  float rD = 0.88 + cos(t * 0.73 + 3.1) * breath;
 
-  float wA = radialOrb(vUv, cA, rA, uAspect) * (0.42 + uIntensity * 0.22);
-  float wB = radialOrb(vUv, cB, rB, uAspect) * (0.36 + uIntensity * 0.20);
-  float wC = radialOrb(vUv, cC, rC, uAspect) * (0.28 + uIntensity * 0.18);
+  float wA = softBlob(uvMid, cA, rA, uAspect) * (0.58 + uIntensity * 0.18);
+  float wB = softBlob(uvMid, cB, rB, uAspect) * (0.52 + uIntensity * 0.18);
+  float wC = softBlob(uvDeep, cC, rC, uAspect) * (0.44 + uIntensity * 0.16);
+  float wD = softBlob(uvDeep, cD, rD, uAspect) * 0.34;
 
-  col = mix(col, uOrbA, clamp(wA, 0.0, 0.75));
-  col = mix(col, uOrbB, clamp(wB, 0.0, 0.72));
-  col = mix(col, uOrbC, clamp(wC, 0.0, 0.65));
+  col = mix(col, toneDeep, clamp(wD, 0.0, 0.45));
+  col = mix(col, toneA, clamp(wA, 0.0, 0.68));
+  col = mix(col, toneB, clamp(wB, 0.0, 0.64));
+  col = mix(col, toneC, clamp(wC, 0.0, 0.58));
 
-  // Soft studio vignette so strings and fret markers stay crisp & high-contrast
-  vec2 vig = (vUv - 0.5) * 1.85;
-  float vigAmt = smoothstep(0.42, 1.38, length(vig));
-  col = mix(col, vec3(0.015, 0.018, 0.03), vigAmt * 0.58);
+  // 4. Subtle foreground atmospheric depth current (creates parallax & liquid velvet feel)
+  float ribbon = sin((uvMid.x * 2.2 - uvMid.y * 1.6) * 2.6 + t * 0.75) * 0.5 + 0.5;
+  float ribbon2 = cos((uvDeep.x * 1.7 + uvDeep.y * 2.1) * 2.2 - t * 0.52) * 0.5 + 0.5;
+  float depthWave = smoothstep(0.25, 0.95, ribbon * ribbon2);
+  col = mix(col, toneMist, depthWave * (0.14 + uIntensity * 0.08));
 
-  // Subtle white percussion pulse centered on the stage (never washes out strings)
-  float centerMask = smoothstep(1.35, 0.0, length((vUv - vec2(0.5, 0.5)) * vec2(1.0, 1.15)));
+  // 5. Soft studio vignette so strings and fret markers stay crisp & high-contrast
+  vec2 vig = (vUv - 0.5) * 1.8;
+  float vigAmt = smoothstep(0.45, 1.38, length(vig));
+  col = mix(col, vec3(0.015, 0.018, 0.03), vigAmt * 0.52);
+
+  // 6. Subtle white percussion pulse centered on the stage (never washes out strings)
+  float centerMask = 1.0 - smoothstep(0.0, 1.35, length((vUv - vec2(0.5, 0.5)) * vec2(1.0, 1.15)));
   float flashAmt = uFlash * (0.045 + centerMask * 0.065);
   col = mix(col, vec3(0.95, 0.97, 1.0), clamp(flashAmt, 0.0, 0.11));
 
@@ -235,8 +266,8 @@ function DynamicBackdrop({ baseColor, enabled }: { baseColor: string; enabled: b
     const alpha = 1 - Math.exp(-safeDelta * rate);
     currentIntensity.current = THREE.MathUtils.lerp(currentIntensity.current, target, alpha);
 
-    // Accumulate smooth phase so motion speed accelerates organically with difficulty
-    const motionSpeed = 0.45 + currentIntensity.current * 2.15;
+    // Accumulate smooth phase so motion feels alive even in calm passages and accelerates with difficulty
+    const motionSpeed = 0.72 + currentIntensity.current * 2.25;
     phaseRef.current += safeDelta * motionSpeed;
 
     const p = sampleDifficultyGradient(currentIntensity.current, paletteScratch.current);
@@ -835,6 +866,7 @@ export function FretboardScene({
                 tuning={tuning}
                 uprightRotation={-diagonalY}
                 isVerticalView={isVerticalView}
+                capoFret={capoFret}
               />
             </group>
           </Canvas>

@@ -1,8 +1,15 @@
 import { Suspense, useEffect, useMemo, useRef, type MutableRefObject } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import type { ExportAnimState, ExportAspectRatio } from '../../core/export/VideoExportEngine';
-import { sampleDifficultyBgColor } from '../../core/music/DifficultyAnalyzer';
+import type {
+  ExportAnimState,
+  ExportAspectRatio,
+  ExportBackgroundPresetId,
+} from '../../core/export/VideoExportEngine';
+import {
+  createGradientPaletteScratch,
+  sampleDifficultyGradient,
+} from '../../core/music/DifficultyAnalyzer';
 import { evaluatePercussionFlash } from '../../core/music/PercussionAnalyzer';
 import { getInterpolatedCurrentMs, playbackRef } from '../../store/playbackRef';
 import { useAppStore } from '../../store/useAppStore';
@@ -271,41 +278,142 @@ const STUDIO_ATMOSPHERE_FRAG = /* glsl */ `
   uniform float uTime;
   uniform float uIntensity;
   uniform float uFlash;
-  uniform vec3 uAccent;
-  uniform vec3 uSecondary;
+  uniform float uAspect;
+  uniform float uOpaque;
+  uniform vec3 uBaseStart;
+  uniform vec3 uBaseEnd;
+  uniform vec3 uOrbA;
+  uniform vec3 uOrbB;
+  uniform vec3 uOrbC;
   varying vec2 vUv;
 
   float hash(vec2 p) {
     return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
   }
 
+  float softBlob(vec2 uv, vec2 center, float radius, float aspect) {
+    vec2 d = (uv - center) * vec2(aspect, 1.0);
+    float dist = length(d) / max(0.1, radius);
+    float f = 1.0 - smoothstep(0.0, 1.0, dist);
+    return f * f * (3.0 - 2.0 * f);
+  }
+
   void main() {
-    // Dual studio spotlights + volumetric diagonal stage beam
-    vec2 keyCenter = vec2(0.46 + sin(uTime * 0.4) * 0.09, 0.48 + cos(uTime * 0.3) * 0.06);
-    float dKey = length((vUv - keyCenter) * vec2(1.15, 0.95));
-    float keyGlow = smoothstep(0.95, 0.0, dKey) * (0.42 + uIntensity * 0.38);
+    float t = uTime;
 
-    vec2 rimCenter = vec2(0.75 + cos(uTime * 0.33) * 0.08, 0.25 + sin(uTime * 0.27) * 0.07);
-    float dRim = length((vUv - rimCenter) * vec2(1.1, 1.1));
-    float rimGlow = smoothstep(0.85, 0.0, dRim) * (0.28 + uIntensity * 0.35);
+    // 1. Subtle liquid domain warp for layered atmospheric depth
+    vec2 warpSlow = vec2(
+      sin(vUv.y * 2.4 + t * 0.42) * 0.08 + cos(vUv.x * 1.9 - t * 0.31) * 0.05,
+      cos(vUv.x * 2.3 + t * 0.37) * 0.08 + sin(vUv.y * 2.1 + t * 0.29) * 0.05
+    );
+    vec2 warpNear = vec2(
+      sin(vUv.y * 3.8 - t * 0.68 + warpSlow.x * 4.0) * 0.045,
+      cos(vUv.x * 3.5 + t * 0.59 + warpSlow.y * 4.0) * 0.045
+    );
 
-    // Sweeping soft studio light shafts
-    float diag = (vUv.x - 0.5) * 0.85 - (vUv.y - 0.5) * 0.6;
-    float beam1 = smoothstep(0.28, 0.0, abs(diag - sin(uTime * 0.55) * 0.32));
-    float beam2 = smoothstep(0.22, 0.0, abs(diag + 0.28 - cos(uTime * 0.4) * 0.22));
-    float beams = (beam1 * 0.16 + beam2 * 0.11) * (0.65 + uIntensity * 0.85);
+    vec2 uvDeep = vUv + warpSlow;
+    vec2 uvMid = vUv + warpSlow * 0.65 + warpNear;
 
-    // Subtle dithering grain eliminates dark H.264/MP4 banding on Reels/TikTok
-    float grain = (hash(vUv * 512.0 + fract(uTime)) - 0.5) * 0.022;
+    // Harmonize tonal layers so depth feels lush and close-toned
+    vec3 toneDeep = mix(uBaseStart, uBaseEnd, 0.45);
+    vec3 toneA = mix(uBaseEnd, uOrbA, 0.50 + uIntensity * 0.20);
+    vec3 toneB = mix(uBaseStart, uOrbB, 0.46 + uIntensity * 0.18);
+    vec3 toneC = mix(uBaseEnd, uOrbC, 0.42 + uIntensity * 0.16);
+    vec3 toneMist = mix(toneA, toneB, 0.5) * 1.12;
 
-    // Subtle white percussion pulse synced to kick/snare/crash hits
-    float flashCenter = smoothstep(1.25, 0.0, length((vUv - vec2(0.5, 0.5)) * vec2(1.0, 1.1)));
-    float flashAmt = uFlash * (0.04 + flashCenter * 0.06);
-    vec3 col = uAccent * (keyGlow + beams) + uSecondary * rimGlow + vec3(0.95, 0.97, 1.0) * flashAmt + grain;
-    float alpha = clamp(keyGlow * 0.78 + rimGlow * 0.65 + beams * 0.9 + flashAmt, 0.0, 0.84);
+    // 2. Deep drifting base gradient
+    float ang = 2.1 + sin(t * 0.32) * 0.55;
+    vec2 dir = vec2(cos(ang), sin(ang));
+    float gradT = clamp(dot(uvDeep - 0.5, dir) + 0.5, 0.0, 1.0);
+    vec3 col = mix(uBaseStart, uBaseEnd, smoothstep(0.0, 1.0, gradT));
+
+    // 3. Mid-depth drifting tonal clouds with wide organic travel
+    float travel = 0.24 + uIntensity * 0.16;
+    float breath = 0.10 + uIntensity * 0.09;
+
+    vec2 cA = vec2(0.28 + sin(t * 0.64) * travel, 0.68 + cos(t * 0.49 + 0.6) * travel * 0.85);
+    vec2 cB = vec2(0.74 + cos(t * 0.53 + 1.8) * travel, 0.34 + sin(t * 0.71 + 0.9) * travel * 0.85);
+    vec2 cC = vec2(0.50 + sin(t * 0.78 + 3.4) * travel * 1.05, 0.52 + cos(t * 0.61 + 2.3) * travel * 0.9);
+    vec2 cD = vec2(0.45 + cos(t * 0.41 + 4.7) * travel * 1.1, 0.46 + sin(t * 0.46 + 1.4) * travel * 0.9);
+
+    float rA = 0.78 + sin(t * 0.95) * breath;
+    float rB = 0.82 + cos(t * 1.12 + 1.1) * breath;
+    float rC = 0.72 + sin(t * 1.28 + 2.4) * breath;
+    float rD = 0.88 + cos(t * 0.73 + 3.1) * breath;
+
+    float wA = softBlob(uvMid, cA, rA, uAspect) * (0.60 + uIntensity * 0.20);
+    float wB = softBlob(uvMid, cB, rB, uAspect) * (0.54 + uIntensity * 0.18);
+    float wC = softBlob(uvDeep, cC, rC, uAspect) * (0.46 + uIntensity * 0.16);
+    float wD = softBlob(uvDeep, cD, rD, uAspect) * 0.34;
+
+    col = mix(col, toneDeep, clamp(wD, 0.0, 0.45));
+    col = mix(col, toneA, clamp(wA, 0.0, 0.72));
+    col = mix(col, toneB, clamp(wB, 0.0, 0.68));
+    col = mix(col, toneC, clamp(wC, 0.0, 0.60));
+
+    // 4. Subtle foreground atmospheric current
+    float ribbon = sin((uvMid.x * 2.2 - uvMid.y * 1.6) * 2.6 + t * 0.75) * 0.5 + 0.5;
+    float ribbon2 = cos((uvDeep.x * 1.7 + uvDeep.y * 2.1) * 2.2 - t * 0.52) * 0.5 + 0.5;
+    float depthWave = smoothstep(0.25, 0.95, ribbon * ribbon2);
+    col = mix(col, toneMist, depthWave * (0.14 + uIntensity * 0.08));
+
+    // 5. Subtle dithering grain eliminates dark H.264/MP4 banding
+    float grain = (hash(vUv * 512.0 + fract(t)) - 0.5) * 0.02;
+
+    // 6. Subtle white percussion pulse synced to kick/snare/crash hits
+    float flashCenter = 1.0 - smoothstep(0.0, 1.25, length((vUv - vec2(0.5, 0.5)) * vec2(1.0, 1.1)));
+    float flashAmt = uFlash * (0.045 + flashCenter * 0.065);
+    col = mix(col, vec3(0.95, 0.97, 1.0), clamp(flashAmt, 0.0, 0.11));
+    col = max(col + grain, vec3(0.0));
+
+    // Opaque for dynamic color themes; translucent aura overlay when custom photo is active
+    float customAlpha = clamp((wA * 0.25 + wB * 0.22 + depthWave * 0.12 + flashAmt), 0.0, 0.34);
+    float alpha = mix(customAlpha, 1.0, uOpaque);
     gl_FragColor = vec4(col, alpha);
   }
 `;
+
+interface StudioThemePalette {
+  baseStart: [number, number, number];
+  baseEnd: [number, number, number];
+  orbA: [number, number, number];
+  orbB: [number, number, number];
+  orbC: [number, number, number];
+}
+
+const STATIC_DYNAMIC_THEMES: Record<
+  Exclude<ExportBackgroundPresetId, 'dynamic' | 'custom'>,
+  StudioThemePalette
+> = {
+  midnight: {
+    baseStart: [9, 14, 28],
+    baseEnd: [16, 29, 54],
+    orbA: [56, 189, 248], // Sky cyan
+    orbB: [37, 99, 235], // Royal cobalt
+    orbC: [99, 102, 241], // Soft indigo
+  },
+  crimson: {
+    baseStart: [30, 10, 24],
+    baseEnd: [64, 15, 38],
+    orbA: [244, 63, 94], // Rose crimson
+    orbB: [190, 24, 93], // Deep magenta
+    orbC: [251, 113, 133], // Warm coral-rose
+  },
+  amber: {
+    baseStart: [28, 18, 11],
+    baseEnd: [56, 34, 18],
+    orbA: [245, 158, 11], // Warm amber
+    orbB: [217, 119, 6], // Burnt honey
+    orbC: [234, 88, 12], // Deep ember
+  },
+  pitch: {
+    baseStart: [7, 8, 11],
+    baseEnd: [16, 19, 26],
+    orbA: [71, 85, 105], // Cool slate
+    orbB: [51, 65, 85], // Deep steel
+    orbC: [100, 116, 139], // Mist silver
+  },
+};
 
 /**
  * Generates a procedural studio softbox PMREM environment map once on mount so the
@@ -363,15 +471,23 @@ function StudioSoftboxEnvironment() {
 
 /**
  * Custom GLSL Studio Atmosphere Shader mounted behind the 3D guitar exclusively
- * inside the Video Export Studio. Renders velvet spotlight sweeps, difficulty-reactive
- * color aura, and subtle anti-banding micro-grain so H.264/MP4 gradients stay silky smooth.
+ * inside the Video Export Studio. Renders multi-layer liquid depth gradients for all
+ * dynamic color themes (Dynamic #19, Midnight, Crimson, Amber, Pitch) so both the
+ * live preview and offline MP4 export stay 100% WYSIWYG.
  */
-function StudioAtmosphereShader() {
+function StudioAtmosphereShader({
+  bgPreset,
+  isVertical,
+}: {
+  bgPreset: ExportBackgroundPresetId;
+  isVertical: boolean;
+}) {
   const { camera } = useThree();
   const meshRef = useRef<THREE.Mesh | null>(null);
   const matRef = useRef<THREE.ShaderMaterial | null>(null);
   const currentIntensity = useRef(0);
-  const rgbScratch = useRef({ r: 0, g: 0, b: 0 });
+  const phaseRef = useRef(0);
+  const paletteScratch = useRef(createGradientPaletteScratch());
   const lookDir = useRef(new THREE.Vector3());
 
   const uniforms = useMemo(
@@ -379,13 +495,19 @@ function StudioAtmosphereShader() {
       uTime: { value: 0 },
       uIntensity: { value: 0.25 },
       uFlash: { value: 0 },
-      uAccent: { value: new THREE.Color('#38bdf8') },
-      uSecondary: { value: new THREE.Color('#f43f5e') },
+      uAspect: { value: isVertical ? 9 / 16 : 16 / 9 },
+      uOpaque: { value: bgPreset === 'custom' ? 0 : 1 },
+      uBaseStart: { value: new THREE.Color('#090e1c') },
+      uBaseEnd: { value: new THREE.Color('#101d36') },
+      uOrbA: { value: new THREE.Color('#38bdf8') },
+      uOrbB: { value: new THREE.Color('#2563eb') },
+      uOrbC: { value: new THREE.Color('#6366f1') },
     }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
 
-  useFrame((state, delta) => {
+  useFrame((_, delta) => {
     const mesh = meshRef.current;
     const mat = matRef.current;
     if (!mesh || !mat) return;
@@ -394,33 +516,91 @@ function StudioAtmosphereShader() {
     mesh.position.copy(camera.position).addScaledVector(lookDir.current, 42);
     mesh.quaternion.copy(camera.quaternion);
 
+    const safeDelta = Math.min(0.08, delta);
     const diffs = playbackRef.measureDifficulty;
     const target =
       diffs.length > 0
         ? (diffs[Math.max(0, Math.min(diffs.length - 1, playbackRef.currentMeasure))] ?? 0)
         : 0;
-    const alpha = 1 - Math.exp(-Math.min(0.08, delta) * 2.5);
+    const rate = target > currentIntensity.current ? 3.2 : 1.4;
+    const alpha = 1 - Math.exp(-safeDelta * rate);
     currentIntensity.current = THREE.MathUtils.lerp(currentIntensity.current, target, alpha);
 
-    const t = playbackRef.exportElapsedSec ?? state.clock.elapsedTime;
+    // Accumulate smooth phase (or deterministic export time during offline MP4 render)
+    const motionSpeed = 0.72 + currentIntensity.current * 2.2;
+    phaseRef.current += safeDelta * motionSpeed;
+    const t =
+      playbackRef.exportElapsedSec !== null
+        ? playbackRef.exportElapsedSec * (0.9 + currentIntensity.current * 1.4)
+        : phaseRef.current;
+
     mat.uniforms.uTime!.value = t;
     mat.uniforms.uIntensity!.value = currentIntensity.current;
+    mat.uniforms.uAspect!.value = isVertical ? 9 / 16 : 16 / 9;
+    mat.uniforms.uOpaque!.value = bgPreset === 'custom' ? 0 : 1;
+
     const flash =
       playbackRef.isPlaying || playbackRef.exportTimeMs !== null
         ? evaluatePercussionFlash(playbackRef.percussionHits, getInterpolatedCurrentMs())
         : 0;
     mat.uniforms.uFlash!.value = flash;
-    const rgb = sampleDifficultyBgColor(currentIntensity.current, rgbScratch.current);
-    (mat.uniforms.uAccent!.value as THREE.Color).setRGB(
-      Math.min(1, (rgb.r + 95) / 255),
-      Math.min(1, (rgb.g + 65) / 255),
-      Math.min(1, (rgb.b + 120) / 255),
-    );
-    (mat.uniforms.uSecondary!.value as THREE.Color).setRGB(
-      Math.min(1, 0.55 + currentIntensity.current * 0.45),
-      Math.min(1, 0.2 + (1 - currentIntensity.current) * 0.28),
-      Math.min(1, 0.45 + (1 - currentIntensity.current) * 0.35),
-    );
+
+    if (bgPreset === 'dynamic' || bgPreset === 'custom') {
+      const p = sampleDifficultyGradient(currentIntensity.current, paletteScratch.current);
+      (mat.uniforms.uBaseStart!.value as THREE.Color).setRGB(
+        p.baseStart.r / 255,
+        p.baseStart.g / 255,
+        p.baseStart.b / 255,
+      );
+      (mat.uniforms.uBaseEnd!.value as THREE.Color).setRGB(
+        p.baseEnd.r / 255,
+        p.baseEnd.g / 255,
+        p.baseEnd.b / 255,
+      );
+      (mat.uniforms.uOrbA!.value as THREE.Color).setRGB(
+        p.orbA.r / 255,
+        p.orbA.g / 255,
+        p.orbA.b / 255,
+      );
+      (mat.uniforms.uOrbB!.value as THREE.Color).setRGB(
+        p.orbB.r / 255,
+        p.orbB.g / 255,
+        p.orbB.b / 255,
+      );
+      (mat.uniforms.uOrbC!.value as THREE.Color).setRGB(
+        p.orbC.r / 255,
+        p.orbC.g / 255,
+        p.orbC.b / 255,
+      );
+    } else {
+      const theme = STATIC_DYNAMIC_THEMES[bgPreset];
+      const boost = 1 + currentIntensity.current * 0.28;
+      (mat.uniforms.uBaseStart!.value as THREE.Color).setRGB(
+        theme.baseStart[0] / 255,
+        theme.baseStart[1] / 255,
+        theme.baseStart[2] / 255,
+      );
+      (mat.uniforms.uBaseEnd!.value as THREE.Color).setRGB(
+        Math.min(1, (theme.baseEnd[0] * boost) / 255),
+        Math.min(1, (theme.baseEnd[1] * boost) / 255),
+        Math.min(1, (theme.baseEnd[2] * boost) / 255),
+      );
+      (mat.uniforms.uOrbA!.value as THREE.Color).setRGB(
+        theme.orbA[0] / 255,
+        theme.orbA[1] / 255,
+        theme.orbA[2] / 255,
+      );
+      (mat.uniforms.uOrbB!.value as THREE.Color).setRGB(
+        theme.orbB[0] / 255,
+        theme.orbB[1] / 255,
+        theme.orbB[2] / 255,
+      );
+      (mat.uniforms.uOrbC!.value as THREE.Color).setRGB(
+        theme.orbC[0] / 255,
+        theme.orbC[1] / 255,
+        theme.orbC[2] / 255,
+      );
+    }
   });
 
   return (
@@ -466,6 +646,7 @@ function OfflineRenderBridge({
 
 interface StudioFretboardStageProps {
   aspectRatio: ExportAspectRatio;
+  bgPreset: ExportBackgroundPresetId;
   stringCount: number;
   tuning: number[];
   instrumentModel: InstrumentModelId;
@@ -483,6 +664,7 @@ interface StudioFretboardStageProps {
  */
 export function StudioFretboardStage({
   aspectRatio,
+  bgPreset,
   stringCount,
   tuning,
   instrumentModel,
@@ -555,7 +737,7 @@ export function StudioFretboardStage({
 
         <StudioSoftboxEnvironment />
         <StudioGuitarMaterialPolish guitarGroupRef={guitarGroupRef} />
-        <StudioAtmosphereShader />
+        <StudioAtmosphereShader bgPreset={bgPreset} isVertical={isVertical} />
         <OfflineRenderBridge renderFrameRef={renderFrameRef} />
         <StudioSmartCamera
           diagonalY={diagonalY}
@@ -590,6 +772,7 @@ export function StudioFretboardStage({
             tuning={tuning}
             uprightRotation={-diagonalY}
             isVerticalView={isVertical}
+            capoFret={capoFret}
           />
         </group>
       </Canvas>

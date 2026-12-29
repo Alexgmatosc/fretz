@@ -29,6 +29,7 @@ import {
 import { getInterpolatedCurrentMs, playbackRef } from '../../store/playbackRef';
 import { useAppStore } from '../../store/useAppStore';
 import type { InstrumentModelId } from '../fretboard3d/instrumentPresets';
+import { TimelineBar } from '../controls/TimelineBar';
 import { ScrollingTabCanvas } from '../tab2d/ScrollingTabCanvas';
 import { SafeZoneOverlay } from './SafeZoneOverlay';
 import { SAFE_ZONE_OPTIONS, SAFE_ZONE_SPECS, type SafeZonePresetId } from './safeZoneSpecs';
@@ -85,9 +86,15 @@ export function VideoExportStudioModal({
   const [aspectRatio, setAspectRatio] = useState<ExportAspectRatio>('9:16');
   const [exportResolution, setExportResolution] = useState<'1080p' | '720p'>('1080p');
   const [exportFps, setExportFps] = useState<90 | 60 | 30>(60);
-  const [rangeMode, setRangeMode] = useState<ExportRangeMode>('full');
-  const [customStartBar, setCustomStartBar] = useState(1);
-  const [customEndBar, setCustomEndBar] = useState(8);
+  const [rangeMode, setRangeMode] = useState<ExportRangeMode>(() =>
+    loopStartMeasure !== null && loopEndMeasure !== null ? 'loop' : 'full',
+  );
+  const [customStartBar, setCustomStartBar] = useState(() =>
+    loopStartMeasure !== null ? loopStartMeasure + 1 : 1,
+  );
+  const [customEndBar, setCustomEndBar] = useState(() =>
+    loopEndMeasure !== null ? loopEndMeasure + 1 : Math.max(1, Math.min(8, measures.length || 8)),
+  );
   const [bgPreset, setBgPreset] = useState<ExportBackgroundPresetId>('dynamic');
   const [bgBlurPx, setBgBlurPx] = useState(8);
   const [vignetteStrength, setVignetteStrength] = useState(0.55);
@@ -198,6 +205,18 @@ export function VideoExportStudioModal({
     setBgPreset('dynamic');
     void clearCustomExportBg();
   }, []);
+
+  const handleTrimRangeChange = useCallback(
+    (startMeasure: number | null, endMeasure: number | null) => {
+      if (startMeasure === null || endMeasure === null || measures.length === 0) return;
+      const lo = Math.max(0, Math.min(measures.length - 1, Math.min(startMeasure, endMeasure)));
+      const hi = Math.max(0, Math.min(measures.length - 1, Math.max(startMeasure, endMeasure)));
+      setRangeMode('custom');
+      setCustomStartBar(lo + 1);
+      setCustomEndBar(hi + 1);
+    },
+    [measures.length],
+  );
 
   const handlePreviewRange = useCallback(() => {
     if (!resolvedRange) return;
@@ -667,148 +686,198 @@ export function VideoExportStudioModal({
 
       {/* Main 2-column Studio Workspace */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Left: Live WYSIWYG Preview Stage */}
-        <div className="flex min-w-0 flex-1 flex-col items-center justify-center bg-[#090a0e] p-6">
-          <div
-            className="relative overflow-hidden rounded-2xl border border-white/12 shadow-2xl shadow-black/70"
-            style={{
-              aspectRatio: isVertical ? '9 / 16' : '16 / 9',
-              height: isVertical ? 'min(78vh, 720px)' : 'auto',
-              width: isVertical ? 'auto' : 'min(76vw, 880px)',
-              background:
-                bgPreset === 'custom' && customBgUrl
-                  ? undefined
-                  : `linear-gradient(155deg, ${activePreset.topColor}, ${activePreset.midColor} 55%, ${activePreset.bottomColor})`,
-            }}
-          >
-            {/* Optional custom image background */}
-            {bgPreset === 'custom' && customBgUrl && (
-              <img
-                src={customBgUrl}
-                alt="Custom studio background"
-                className="pointer-events-none absolute inset-0 h-full w-full object-cover"
-                style={{ filter: `blur(${bgBlurPx}px)` }}
-              />
-            )}
-            {bgPreset === 'custom' && customBgUrl && (
-              <div className="pointer-events-none absolute inset-0 bg-[#080a0e]/45" />
-            )}
+        {/* Left: Live WYSIWYG Preview Stage + Visual Clip Trimmer Timeline */}
+        <div className="flex min-w-0 flex-1 flex-col bg-[#090a0e]">
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center p-4">
+            <div
+              className="relative overflow-hidden rounded-2xl border border-white/12 shadow-2xl shadow-black/70"
+              style={{
+                aspectRatio: isVertical ? '9 / 16' : '16 / 9',
+                height: isVertical ? 'min(72vh, 660px)' : 'auto',
+                width: isVertical ? 'auto' : 'min(72vw, 840px)',
+                background:
+                  bgPreset === 'custom' && customBgUrl
+                    ? undefined
+                    : `linear-gradient(155deg, ${activePreset.topColor}, ${activePreset.midColor} 55%, ${activePreset.bottomColor})`,
+              }}
+            >
+              {/* Optional custom image background */}
+              {bgPreset === 'custom' && customBgUrl && (
+                <img
+                  src={customBgUrl}
+                  alt="Custom studio background"
+                  className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+                  style={{ filter: `blur(${bgBlurPx}px)` }}
+                />
+              )}
+              {bgPreset === 'custom' && customBgUrl && (
+                <div className="pointer-events-none absolute inset-0 bg-[#080a0e]/45" />
+              )}
 
-            {/* High-Quality Studio 3D Fretboard */}
-            <div className="absolute inset-0">
-              <StudioFretboardStage
-                aspectRatio={aspectRatio}
-                stringCount={stringCount}
-                tuning={tuning}
-                instrumentModel={instrumentModel}
-                cameraZoom={cameraZoom}
-                isExporting={isExporting}
-                exportAnimRef={exportAnimRef}
-                renderFrameRef={renderFrameRef}
-                onCanvasReady={handleCanvasReady}
+              {/* High-Quality Studio 3D Fretboard */}
+              <div className="absolute inset-0">
+                <StudioFretboardStage
+                  aspectRatio={aspectRatio}
+                  bgPreset={bgPreset}
+                  stringCount={stringCount}
+                  tuning={tuning}
+                  instrumentModel={instrumentModel}
+                  cameraZoom={cameraZoom}
+                  isExporting={isExporting}
+                  exportAnimRef={exportAnimRef}
+                  renderFrameRef={renderFrameRef}
+                  onCanvasReady={handleCanvasReady}
+                />
+              </div>
+
+              {/* Vignette overlay */}
+              {vignetteStrength > 0.01 && (
+                <div
+                  className="pointer-events-none absolute inset-0"
+                  style={{
+                    background: `radial-gradient(circle at 50% 52%, transparent 36%, rgba(4,5,8,${Math.min(0.82, vignetteStrength * 0.72)}) 100%)`,
+                  }}
+                />
+              )}
+
+              {/* Top 2D Tablature Overlay (Floating minimal RRSS style or Card) */}
+              {tabStyle !== 'off' && (
+                <>
+                  {tabStyle === 'minimal' && (
+                    <div
+                      className="pointer-events-none absolute inset-x-0 top-0 z-10 h-44"
+                      style={{
+                        background:
+                          'linear-gradient(180deg, rgba(6,7,11,0.74) 0%, rgba(6,7,11,0.28) 68%, transparent 100%)',
+                      }}
+                    />
+                  )}
+                  <div
+                    className={`pointer-events-none absolute inset-x-0 top-0 z-10 ${
+                      isVertical ? 'px-4 pt-7' : 'px-6 pt-5'
+                    }`}
+                  >
+                    <div
+                      ref={tabHostRef}
+                      className={
+                        tabStyle === 'card'
+                          ? 'overflow-hidden rounded-xl border border-white/14 bg-[#0d0f14]/85'
+                          : 'overflow-hidden'
+                      }
+                    >
+                      <ScrollingTabCanvas
+                        stringCount={stringCount}
+                        tuning={tuning}
+                        transparent={tabStyle === 'minimal'}
+                        renderNowRef={renderTabRef}
+                        className={isVertical ? 'h-[104px]' : 'h-[108px]'}
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {/* Bottom RRSS Scrim + Large Song Title (bottom-left) & Badge (bottom-right) */}
+              {(showHeader || showWatermark) && (
+                <div
+                  className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex items-end justify-between gap-3"
+                  style={{
+                    paddingLeft: isVertical ? 20 : 28,
+                    paddingRight: isVertical ? 20 : 28,
+                    paddingBottom: isVertical ? 48 : 26,
+                    paddingTop: isVertical ? 96 : 64,
+                    background:
+                      'linear-gradient(180deg, transparent 0%, rgba(4,5,8,0.58) 52%, rgba(4,5,8,0.9) 100%)',
+                  }}
+                >
+                  {showHeader && displayTitle ? (
+                    <div className="min-w-0 flex-1">
+                      <div
+                        className={`font-extrabold tracking-tight break-words whitespace-normal text-white drop-shadow-[0_3px_12px_rgba(0,0,0,0.85)] ${
+                          isVertical ? 'text-[22px] leading-[1.12]' : 'text-[24px] leading-[1.12]'
+                        }`}
+                      >
+                        {displayTitle}
+                      </div>
+                      <div
+                        className={`mt-1 font-semibold break-words whitespace-normal text-slate-200/88 drop-shadow ${
+                          isVertical ? 'text-[11.5px] leading-snug' : 'text-[12.5px] leading-snug'
+                        }`}
+                      >
+                        {[displayArtist, displayTrackName].filter(Boolean).join(' · ')}
+                      </div>
+                    </div>
+                  ) : (
+                    <div />
+                  )}
+
+                  {showWatermark && (
+                    <div className="shrink-0 rounded-md border border-white/16 bg-[#0c0e13]/75 px-2 py-1 font-mono text-[10px] font-bold tracking-wider text-neutral-100">
+                      FRETZ 3D
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Preview-only 9:16 Safe Zone guide (never drawn onto the exported video) */}
+              {isVertical && <SafeZoneOverlay preset={safeZone} />}
+
+              {/* Live Recording Badge */}
+              {isExporting && (
+                <div className="absolute top-3 right-3 z-20 flex items-center gap-1.5 rounded-full border border-rose-400/40 bg-rose-950/85 px-2.5 py-1 font-mono text-[11px] font-semibold text-rose-100">
+                  <span className="h-2 w-2 animate-pulse rounded-full bg-rose-400" />
+                  <span>REC {exportProgress}%</span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* DAW-style Visual Clip Trimmer (reuses TimelineBar intensity map + draggable In/Out handles) */}
+          {measures.length > 0 && (
+            <div className="shrink-0 border-t border-white/10 bg-[#131519]">
+              <div className="flex items-center gap-2 px-3 pt-2 pb-1 text-[11px]">
+                <button
+                  type="button"
+                  disabled={isExporting}
+                  onClick={handlePreviewRange}
+                  title={status === 'playing' ? 'Pause preview' : 'Preview selected clip'}
+                  className="inline-flex h-7 items-center gap-1.5 rounded-md border border-white/12 bg-[#1d2026] px-2.5 text-[11px] font-semibold text-white transition hover:bg-[#262a33] disabled:opacity-40"
+                >
+                  {status === 'playing' ? (
+                    <>
+                      <Square className="h-3 w-3 fill-current" aria-hidden="true" />
+                      <span>Stop</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+                      <span>Preview Clip</span>
+                    </>
+                  )}
+                </button>
+                <span className="text-neutral-400">
+                  Drag the blue <strong className="text-blue-200">In / Out</strong> handles or click
+                  any bar to trim your video clip
+                </span>
+                {resolvedRange && (
+                  <span className="ml-auto font-mono text-[11px] font-semibold text-blue-200 tabular-nums">
+                    Bars {resolvedRange.startMeasure + 1}–{resolvedRange.endMeasure + 1} ·{' '}
+                    {formatSec(resolvedRange.durationMs)}
+                  </span>
+                )}
+              </div>
+              <TimelineBar
+                onSeekMeasure={onSeekMeasure}
+                onSetLoopRange={handleTrimRangeChange}
+                rangeStartMeasure={resolvedRange?.startMeasure ?? 0}
+                rangeEndMeasure={resolvedRange?.endMeasure ?? measures.length - 1}
+                startLabel="In"
+                endLabel="Out"
+                disabled={isExporting}
+                className="px-3 pb-2.5"
               />
             </div>
-
-            {/* Vignette overlay */}
-            {vignetteStrength > 0.01 && (
-              <div
-                className="pointer-events-none absolute inset-0"
-                style={{
-                  background: `radial-gradient(circle at 50% 52%, transparent 36%, rgba(4,5,8,${Math.min(0.82, vignetteStrength * 0.72)}) 100%)`,
-                }}
-              />
-            )}
-
-            {/* Top 2D Tablature Overlay (Floating minimal RRSS style or Card) */}
-            {tabStyle !== 'off' && (
-              <>
-                {tabStyle === 'minimal' && (
-                  <div
-                    className="pointer-events-none absolute inset-x-0 top-0 z-10 h-44"
-                    style={{
-                      background:
-                        'linear-gradient(180deg, rgba(6,7,11,0.74) 0%, rgba(6,7,11,0.28) 68%, transparent 100%)',
-                    }}
-                  />
-                )}
-                <div
-                  className={`pointer-events-none absolute inset-x-0 top-0 z-10 ${
-                    isVertical ? 'px-4 pt-7' : 'px-6 pt-5'
-                  }`}
-                >
-                  <div
-                    ref={tabHostRef}
-                    className={
-                      tabStyle === 'card'
-                        ? 'overflow-hidden rounded-xl border border-white/14 bg-[#0d0f14]/85'
-                        : 'overflow-hidden'
-                    }
-                  >
-                    <ScrollingTabCanvas
-                      stringCount={stringCount}
-                      tuning={tuning}
-                      transparent={tabStyle === 'minimal'}
-                      renderNowRef={renderTabRef}
-                      className={isVertical ? 'h-[104px]' : 'h-[108px]'}
-                    />
-                  </div>
-                </div>
-              </>
-            )}
-
-            {/* Bottom RRSS Scrim + Large Song Title (bottom-left) & Badge (bottom-right) */}
-            {(showHeader || showWatermark) && (
-              <div
-                className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex items-end justify-between gap-3"
-                style={{
-                  paddingLeft: isVertical ? 20 : 28,
-                  paddingRight: isVertical ? 20 : 28,
-                  paddingBottom: isVertical ? 48 : 26,
-                  paddingTop: isVertical ? 96 : 64,
-                  background:
-                    'linear-gradient(180deg, transparent 0%, rgba(4,5,8,0.58) 52%, rgba(4,5,8,0.9) 100%)',
-                }}
-              >
-                {showHeader && displayTitle ? (
-                  <div className="min-w-0 flex-1">
-                    <div
-                      className={`font-extrabold tracking-tight break-words whitespace-normal text-white drop-shadow-[0_3px_12px_rgba(0,0,0,0.85)] ${
-                        isVertical ? 'text-[22px] leading-[1.12]' : 'text-[24px] leading-[1.12]'
-                      }`}
-                    >
-                      {displayTitle}
-                    </div>
-                    <div
-                      className={`mt-1 font-semibold break-words whitespace-normal text-slate-200/88 drop-shadow ${
-                        isVertical ? 'text-[11.5px] leading-snug' : 'text-[12.5px] leading-snug'
-                      }`}
-                    >
-                      {[displayArtist, displayTrackName].filter(Boolean).join(' · ')}
-                    </div>
-                  </div>
-                ) : (
-                  <div />
-                )}
-
-                {showWatermark && (
-                  <div className="shrink-0 rounded-md border border-white/16 bg-[#0c0e13]/75 px-2 py-1 font-mono text-[10px] font-bold tracking-wider text-neutral-100">
-                    FRETZ 3D
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Preview-only 9:16 Safe Zone guide (never drawn onto the exported video) */}
-            {isVertical && <SafeZoneOverlay preset={safeZone} />}
-
-            {/* Live Recording Badge */}
-            {isExporting && (
-              <div className="absolute top-3 right-3 z-20 flex items-center gap-1.5 rounded-full border border-rose-400/40 bg-rose-950/85 px-2.5 py-1 font-mono text-[11px] font-semibold text-rose-100">
-                <span className="h-2 w-2 animate-pulse rounded-full bg-rose-400" />
-                <span>REC {exportProgress}%</span>
-              </div>
-            )}
-          </div>
+          )}
         </div>
 
         {/* Right: Studio Inspector & Export Controls */}

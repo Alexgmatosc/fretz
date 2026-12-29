@@ -7,6 +7,14 @@ import { useAppStore } from '../../store/useAppStore';
 interface TimelineBarProps {
   onSeekMeasure: (measureIndex: number) => void;
   onSetLoopRange: (startMeasure: number | null, endMeasure: number | null) => void;
+  /** Optional controlled range (0-indexed measures) used by Video Export Studio trimmer. */
+  rangeStartMeasure?: number | null;
+  rangeEndMeasure?: number | null;
+  /** Labels for start/end range buttons (defaults to 'A' / 'B'; e.g. 'In' / 'Out' in Export Studio). */
+  startLabel?: string;
+  endLabel?: string;
+  disabled?: boolean;
+  className?: string;
 }
 
 function formatTime(ms: number): string {
@@ -27,11 +35,22 @@ function intensityColor(score: number): string {
  * - Plots per-measure difficulty/intensity so solos & dense riffs pop out visually.
  * - Click or drag anywhere to seek; drag the A/B handles to isolate a solo in 1 second.
  */
-export function TimelineBar({ onSeekMeasure, onSetLoopRange }: TimelineBarProps) {
+export function TimelineBar({
+  onSeekMeasure,
+  onSetLoopRange,
+  rangeStartMeasure,
+  rangeEndMeasure,
+  startLabel = 'A',
+  endLabel = 'B',
+  disabled = false,
+  className,
+}: TimelineBarProps) {
   const measures = useAppStore((s) => s.measures);
   const currentMeasure = useAppStore((s) => s.currentMeasure);
-  const loopStartMeasure = useAppStore((s) => s.loopStartMeasure);
-  const loopEndMeasure = useAppStore((s) => s.loopEndMeasure);
+  const storeLoopStart = useAppStore((s) => s.loopStartMeasure);
+  const storeLoopEnd = useAppStore((s) => s.loopEndMeasure);
+  const loopStartMeasure = rangeStartMeasure !== undefined ? rangeStartMeasure : storeLoopStart;
+  const loopEndMeasure = rangeEndMeasure !== undefined ? rangeEndMeasure : storeLoopEnd;
 
   const trackRef = useRef<HTMLDivElement>(null);
   const playheadRef = useRef<HTMLDivElement>(null);
@@ -130,8 +149,10 @@ export function TimelineBar({ onSeekMeasure, onSetLoopRange }: TimelineBarProps)
   const binSize = total / barCount;
 
   return (
-    <div className="border-b border-white/8 bg-[#131519] px-3.5 py-2">
-      <div className="flex items-center gap-2.5 text-[11px]">
+    <div className={className ?? 'border-b border-white/8 bg-[#131519] px-3.5 py-2'}>
+      <div
+        className={`flex items-center gap-2.5 text-[11px] ${disabled ? 'pointer-events-none opacity-50' : ''}`}
+      >
         {/* Precision bar counter + step buttons */}
         <div className="flex shrink-0 items-center gap-1 font-mono tabular-nums">
           <button
@@ -230,29 +251,33 @@ export function TimelineBar({ onSeekMeasure, onSetLoopRange }: TimelineBarProps)
           {/* Active A–B Clip / Loop highlight with draggable A & B handles */}
           {hasLoop && (
             <div
-              className="absolute inset-y-0 rounded-sm border-x-2 border-[#3b82f6] bg-[#3b82f6]/18"
+              className="absolute inset-y-0 rounded-sm border-x-2 border-[#3b82f6] bg-[#3b82f6]/20"
               style={{ left: `${loopLeftPct}%`, width: `${Math.max(0.8, loopWidthPct)}%` }}
             >
               <button
                 type="button"
-                aria-label="Drag clip start A"
+                aria-label={`Drag clip start ${startLabel}`}
                 onPointerDown={(e) => {
                   e.stopPropagation();
                   trackRef.current?.setPointerCapture(e.pointerId);
                   dragModeRef.current = 'loopA';
                 }}
-                className="absolute top-0 bottom-0 -left-2 w-3.5 cursor-ew-resize"
-              />
+                className="group absolute top-0 bottom-0 -left-2.5 flex w-5 cursor-ew-resize items-center justify-center"
+              >
+                <span className="h-4 w-1 rounded-full bg-blue-300 shadow transition group-hover:scale-y-125 group-hover:bg-white" />
+              </button>
               <button
                 type="button"
-                aria-label="Drag clip end B"
+                aria-label={`Drag clip end ${endLabel}`}
                 onPointerDown={(e) => {
                   e.stopPropagation();
                   trackRef.current?.setPointerCapture(e.pointerId);
                   dragModeRef.current = 'loopB';
                 }}
-                className="absolute top-0 -right-2 bottom-0 w-3.5 cursor-ew-resize"
-              />
+                className="group absolute top-0 -right-2.5 bottom-0 flex w-5 cursor-ew-resize items-center justify-center"
+              >
+                <span className="h-4 w-1 rounded-full bg-blue-300 shadow transition group-hover:scale-y-125 group-hover:bg-white" />
+              </button>
             </div>
           )}
 
@@ -290,14 +315,14 @@ export function TimelineBar({ onSeekMeasure, onSetLoopRange }: TimelineBarProps)
                   : Math.min(total - 1, currentMeasure + 3),
               )
             }
-            title="Set clip start (A) to current bar"
+            title={`Set clip start (${startLabel}) to current bar`}
             className={`rounded px-1.5 py-1 transition ${
               hasLoop
                 ? 'bg-[#3b82f6]/15 text-blue-200 ring-1 ring-[#3b82f6]/35 hover:bg-[#3b82f6]/25'
                 : 'bg-white/5 text-neutral-400 hover:bg-white/10 hover:text-neutral-200'
             }`}
           >
-            A:{loopStartMeasure !== null ? loopStartMeasure + 1 : '—'}
+            {startLabel}:{loopStartMeasure !== null ? loopStartMeasure + 1 : '—'}
           </button>
           <button
             type="button"
@@ -309,14 +334,14 @@ export function TimelineBar({ onSeekMeasure, onSetLoopRange }: TimelineBarProps)
                 currentMeasure,
               )
             }
-            title="Set clip end (B) to current bar"
+            title={`Set clip end (${endLabel}) to current bar`}
             className={`rounded px-1.5 py-1 transition ${
               hasLoop
                 ? 'bg-[#3b82f6]/15 text-blue-200 ring-1 ring-[#3b82f6]/35 hover:bg-[#3b82f6]/25'
                 : 'bg-white/5 text-neutral-400 hover:bg-white/10 hover:text-neutral-200'
             }`}
           >
-            B:{loopEndMeasure !== null ? loopEndMeasure + 1 : '—'}
+            {endLabel}:{loopEndMeasure !== null ? loopEndMeasure + 1 : '—'}
           </button>
         </div>
       </div>
