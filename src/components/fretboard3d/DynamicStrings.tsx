@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { getStringRadius } from '../../core/music/TuningHelper';
@@ -15,6 +15,7 @@ import type { InstrumentPreset } from './instrumentPresets';
 interface DynamicStringsProps {
   stringCount: number;
   preset: InstrumentPreset;
+  capoFret?: number;
 }
 
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
@@ -57,9 +58,13 @@ function alignCylinderBetween(
  * - When bent: the string PHYSICALLY stretches laterally in a V-shape from
  *   Nut -> Bent Finger Position -> Bridge Saddle!
  */
-export function DynamicStrings({ stringCount, preset }: DynamicStringsProps) {
+export function DynamicStrings({ stringCount, preset, capoFret = 0 }: DynamicStringsProps) {
   const count = Math.max(4, Math.min(8, stringCount));
   const bridgeX = useMemo(() => getBridgeX(), []);
+  const capoFretRef = useRef(capoFret);
+  useEffect(() => {
+    capoFretRef.current = capoFret;
+  }, [capoFret]);
 
   const stringSpecs = useMemo(
     () =>
@@ -76,7 +81,9 @@ export function DynamicStrings({ stringCount, preset }: DynamicStringsProps) {
     [bridgeX, count, preset.isBassModel, preset.plainStringColor, preset.woundStringColor],
   );
 
-  // Two cylinder meshes per string: upper (nut -> fret/mid) and lower/speaking (fret/mid -> bridge)
+  // Two cylinder meshes per string: upper (nut/capo -> fret/mid) and lower/speaking (fret/mid -> bridge)
+  // Plus a quiet behind-capo segment (nut -> capo) used only when capoFret > 0 & open string rings
+  const capoRestMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
   const upperMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
   const upperMatRefs = useRef<Array<THREE.MeshStandardMaterial | null>>([]);
   const lowerMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
@@ -105,6 +112,8 @@ export function DynamicStrings({ stringCount, preset }: DynamicStringsProps) {
     const currentMs = getInterpolatedCurrentMs();
     const elapsed = state.clock.elapsedTime;
     const openLookAheadMs = Math.min(450, Math.max(250, lookAheadMs || 400));
+    const activeCapo = capoFretRef.current;
+    const capoX = activeCapo > 0 ? getFretCenterX(activeCapo) : 0;
 
     // Map active notes and soonest upcoming open string notes without per-frame allocations
     const activeByString = activeByStringRef.current;
@@ -123,7 +132,7 @@ export function DynamicStrings({ stringCount, preset }: DynamicStringsProps) {
     }
     for (let i = 0; i < upcomingNotes.length; i++) {
       const n = upcomingNotes[i]!;
-      if (n.fret !== 0 || n.isMuted) continue;
+      if (n.fret !== activeCapo || n.isMuted) continue;
       if (n.stringIndex < 0 || n.stringIndex >= count) continue;
       const deltaMs = n.startMs - currentMs;
       if (deltaMs <= 0 || deltaMs > openLookAheadMs) continue;
@@ -135,6 +144,7 @@ export function DynamicStrings({ stringCount, preset }: DynamicStringsProps) {
 
     for (let s = 0; s < count; s++) {
       const spec = stringSpecs[s]!;
+      const capoRestMesh = capoRestMeshRefs.current[s];
       const upperMesh = upperMeshRefs.current[s];
       const upperMat = upperMatRefs.current[s];
       const lowerMesh = lowerMeshRefs.current[s];
@@ -148,23 +158,7 @@ export function DynamicStrings({ stringCount, preset }: DynamicStringsProps) {
       const activeNote = activeByString[s];
 
       if (!activeNote) {
-        // Resting straight tapered metallic string (nut slot -> bridge saddle)
-        scratchA.current.set(0, STRING_Y, spec.nutZ);
-        scratchB.current.set(bridgeX, STRING_Y, spec.bridgeZ);
-        upperMesh.visible = false;
-        upperMat.color.set(spec.baseColor);
-        upperMat.emissive.set('#000000');
-        upperMat.emissiveIntensity = 0;
-        alignCylinderBetween(
-          lowerMesh,
-          scratchA.current,
-          scratchB.current,
-          scratchDir.current,
-          scratchPos.current,
-          scratchQuat.current,
-        );
-        if (upperGlowMesh) upperGlowMesh.visible = false;
-
+        if (capoRestMesh) capoRestMesh.visible = false;
         // Open-string look-ahead: subtle growing red pre-glow before the string is struck
         const upcomingOpen = upcomingOpenByString[s];
         if (upcomingOpen) {
@@ -173,6 +167,46 @@ export function DynamicStrings({ stringCount, preset }: DynamicStringsProps) {
           const eased = progress * progress;
           const preGlowColor = upcomingOpen.isHarmonic ? '#67e8f9' : OPEN_STRING_RED;
 
+          if (activeCapo > 0) {
+            const capoZ = getStringZ(s, count, capoX);
+            scratchA.current.set(0, STRING_Y, spec.nutZ);
+            scratchMid.current.set(capoX, STRING_Y, capoZ);
+            scratchB.current.set(bridgeX, STRING_Y, spec.bridgeZ);
+            upperMat.color.set(spec.baseColor);
+            upperMat.emissive.set('#000000');
+            upperMat.emissiveIntensity = 0;
+            alignCylinderBetween(
+              upperMesh,
+              scratchA.current,
+              scratchMid.current,
+              scratchDir.current,
+              scratchPos.current,
+              scratchQuat.current,
+            );
+            alignCylinderBetween(
+              lowerMesh,
+              scratchMid.current,
+              scratchB.current,
+              scratchDir.current,
+              scratchPos.current,
+              scratchQuat.current,
+            );
+          } else {
+            scratchA.current.set(0, STRING_Y, spec.nutZ);
+            scratchMid.current.copy(scratchA.current);
+            scratchB.current.set(bridgeX, STRING_Y, spec.bridgeZ);
+            upperMesh.visible = false;
+            alignCylinderBetween(
+              lowerMesh,
+              scratchA.current,
+              scratchB.current,
+              scratchDir.current,
+              scratchPos.current,
+              scratchQuat.current,
+            );
+          }
+          if (upperGlowMesh) upperGlowMesh.visible = false;
+
           lowerMat.color.set(spec.baseColor);
           lowerMat.emissive.set(preGlowColor);
           lowerMat.emissiveIntensity = 0.18 + eased * 1.05;
@@ -180,7 +214,7 @@ export function DynamicStrings({ stringCount, preset }: DynamicStringsProps) {
           if (glowMesh && glowMat) {
             alignCylinderBetween(
               glowMesh,
-              scratchA.current,
+              scratchMid.current,
               scratchB.current,
               scratchDir.current,
               scratchPos.current,
@@ -190,6 +224,22 @@ export function DynamicStrings({ stringCount, preset }: DynamicStringsProps) {
             glowMat.opacity = 0.06 + eased * 0.28;
           }
         } else {
+          // Resting straight tapered metallic string (nut slot -> bridge saddle)
+          scratchA.current.set(0, STRING_Y, spec.nutZ);
+          scratchB.current.set(bridgeX, STRING_Y, spec.bridgeZ);
+          upperMesh.visible = false;
+          upperMat.color.set(spec.baseColor);
+          upperMat.emissive.set('#000000');
+          upperMat.emissiveIntensity = 0;
+          alignCylinderBetween(
+            lowerMesh,
+            scratchA.current,
+            scratchB.current,
+            scratchDir.current,
+            scratchPos.current,
+            scratchQuat.current,
+          );
+          if (upperGlowMesh) upperGlowMesh.visible = false;
           lowerMat.color.set(spec.baseColor);
           lowerMat.emissive.set('#000000');
           lowerMat.emissiveIntensity = 0;
@@ -198,22 +248,42 @@ export function DynamicStrings({ stringCount, preset }: DynamicStringsProps) {
         continue;
       }
 
-      const isOpenRinging = activeNote.fret === 0 && !activeNote.isMuted;
+      const isOpenRinging = activeNote.fret === activeCapo && !activeNote.isMuted;
       const timeSincePluck = Math.max(0, (currentMs - activeNote.startMs) / 1000);
 
       if (isOpenRinging) {
-        // Open string (fret 0): no fretted focus dot — instead the entire string glows red
-        // and physically bows/vibrates at its midpoint from nut to bridge!
+        // Open string (fret 0, or fret === capoFret when capo is active):
+        // Vibrate & glow red ONLY across the speaking span (capo -> bridge, or nut -> bridge).
+        const startX = activeCapo > 0 ? capoX : 0;
+        const startZ = activeCapo > 0 ? getStringZ(s, count, capoX) : spec.nutZ;
+
+        if (capoRestMesh) {
+          if (activeCapo > 0) {
+            scratchA.current.set(0, STRING_Y, spec.nutZ);
+            scratchB.current.set(startX, STRING_Y, startZ);
+            alignCylinderBetween(
+              capoRestMesh,
+              scratchA.current,
+              scratchB.current,
+              scratchDir.current,
+              scratchPos.current,
+              scratchQuat.current,
+            );
+          } else {
+            capoRestMesh.visible = false;
+          }
+        }
+
         const decayRate = activeNote.isPalmMute ? 10.0 : 2.8;
         const vibDecay = Math.exp(-timeSincePluck * decayRate);
         const sustainedFloor = activeNote.isPalmMute ? 0.08 : 0.28;
         const vibEnv = sustainedFloor + (1 - sustainedFloor) * vibDecay;
         const vibZ = Math.sin(elapsed * 78 + s * 1.7) * 0.042 * vibEnv;
         const vibY = Math.cos(elapsed * 64 + s * 1.1) * 0.016 * vibEnv;
-        const midX = bridgeX * 0.5;
-        const midZ = (spec.nutZ + spec.bridgeZ) * 0.5 + vibZ;
+        const midX = (startX + bridgeX) * 0.5;
+        const midZ = (startZ + spec.bridgeZ) * 0.5 + vibZ;
 
-        scratchA.current.set(0, STRING_Y, spec.nutZ);
+        scratchA.current.set(startX, STRING_Y, startZ);
         scratchMid.current.set(midX, STRING_Y + vibY, midZ);
         scratchB.current.set(bridgeX, STRING_Y, spec.bridgeZ);
 
@@ -275,6 +345,8 @@ export function DynamicStrings({ stringCount, preset }: DynamicStringsProps) {
         }
         continue;
       }
+
+      if (capoRestMesh) capoRestMesh.visible = false;
 
       // Compute active fretted point (harmonics sit directly over the fret wire!)
       const fretX =
@@ -358,7 +430,18 @@ export function DynamicStrings({ stringCount, preset }: DynamicStringsProps) {
     <group>
       {stringSpecs.map((str) => (
         <group key={str.index}>
-          {/* Upper segment: Nut -> Active Fret (or Nut -> Midpoint when open & vibrating) */}
+          {/* Quiet behind-capo segment (nut -> capo) when capo-open string vibrates */}
+          <mesh
+            ref={(el) => {
+              capoRestMeshRefs.current[str.index] = el;
+            }}
+            visible={false}
+          >
+            <cylinderGeometry args={[str.radius, str.radius, 1, 10]} />
+            <meshStandardMaterial color={str.baseColor} roughness={0.24} metalness={0.88} />
+          </mesh>
+
+          {/* Upper segment: Nut -> Active Fret (or Capo/Nut -> Midpoint when open & vibrating) */}
           <mesh
             ref={(el) => {
               upperMeshRefs.current[str.index] = el;

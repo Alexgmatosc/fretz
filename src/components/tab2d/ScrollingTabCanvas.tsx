@@ -60,10 +60,10 @@ function formatBendLabel(quarterTones: number): string {
   return `${(quarterTones / 4).toFixed(1)}`;
 }
 
-function getUnifiedNoteColor(note: NoteEvent): string {
+function getUnifiedNoteColor(note: NoteEvent, displayFret = note.fret): string {
   if (note.isMuted) return '#fb7185'; // Vibrant rose dead note (X)
   if (note.isHarmonic) return '#38bdf8'; // Crisp sky-cyan harmonic (<>)
-  if (note.fret === 0) return '#ef4444'; // Matches 3D open-string red!
+  if (displayFret === 0) return '#ef4444'; // Matches 3D open-string red (including capo-open 0)!
   return '#fbbf24'; // Rich golden-amber fretted note
 }
 
@@ -521,7 +521,9 @@ export function ScrollingTabCanvas({
 
         const isActive = note.startMs <= currentMs && currentMs < noteEndMs;
         const isPast = noteEndMs < currentMs;
-        const color = getUnifiedNoteColor(note);
+        const activeCapo = capoRef.current;
+        const displayFret = activeCapo > 0 ? Math.max(0, note.fret - activeCapo) : note.fret;
+        const color = getUnifiedNoteColor(note, displayFret);
 
         let alpha = 1;
         if (isPast) {
@@ -616,8 +618,6 @@ export function ScrollingTabCanvas({
         }
 
         // Note pill / cutout with layered translucent halo glow (zero `ctx.shadowBlur` cost!)
-        const activeCapo = capoRef.current;
-        const displayFret = activeCapo > 0 ? Math.max(0, note.fret - activeCapo) : note.fret;
         const displayLabel = note.isMuted
           ? 'X'
           : note.isHarmonic

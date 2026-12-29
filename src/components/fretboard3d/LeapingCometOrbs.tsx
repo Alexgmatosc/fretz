@@ -130,6 +130,7 @@ function sampleParabolicArc(
 
 interface LeapingCometOrbsProps {
   stringCount: number;
+  capoFret?: number;
 }
 
 /**
@@ -137,8 +138,12 @@ interface LeapingCometOrbsProps {
  * that physically leap in graceful 3D parabolic arcs from each note to the next.
  * All 56 tail segments (4 orbs × 14 segments) render in a SINGLE InstancedMesh draw call.
  */
-export function LeapingCometOrbs({ stringCount }: LeapingCometOrbsProps) {
+export function LeapingCometOrbs({ stringCount, capoFret = 0 }: LeapingCometOrbsProps) {
   const count = Math.max(4, Math.min(8, stringCount));
+  const capoFretRef = useRef(capoFret);
+  useEffect(() => {
+    capoFretRef.current = capoFret;
+  }, [capoFret]);
 
   const orbHeadRefs = useRef<Array<THREE.Group | null>>([]);
   const trailInstancedRef = useRef<THREE.InstancedMesh | null>(null);
@@ -224,10 +229,13 @@ export function LeapingCometOrbs({ stringCount }: LeapingCometOrbsProps) {
           ? nextBeat.notes[Math.min(o, nextBeat.notes.length - 1)]!
           : null;
 
+      const openFret = capoFretRef.current;
+      const isOpenNote = (n: NoteEvent) => n.fret === openFret && !n.isMuted;
+
       // Case 1: Only nextBeat exists (before song's very first note)
       if (!fromNote && toNote) {
         const timeUntil = toNote.startMs - currentMs;
-        if (timeUntil > 900 || (toNote.fret === 0 && !toNote.isMuted)) {
+        if (timeUntil > 900 || isOpenNote(toNote)) {
           head.visible = false;
           hideTrailRange(o);
           continue;
@@ -270,7 +278,7 @@ export function LeapingCometOrbs({ stringCount }: LeapingCometOrbsProps) {
       const leapStartMs = toNote ? toNote.startMs - leapDurationMs : Infinity;
 
       if (!toNote || currentMs < leapStartMs) {
-        if (fromNote.fret === 0 && !fromNote.isMuted) {
+        if (isOpenNote(fromNote)) {
           head.visible = false;
           hideTrailRange(o);
           continue;
@@ -291,13 +299,13 @@ export function LeapingCometOrbs({ stringCount }: LeapingCometOrbsProps) {
         continue;
       }
 
-      if (toNote.fret === 0 && !toNote.isMuted) {
+      if (isOpenNote(toNote)) {
         head.visible = false;
         hideTrailRange(o);
         continue;
       }
 
-      if (fromNote.fret === 0 && !fromNote.isMuted) {
+      if (isOpenNote(fromNote)) {
         const toX = getNoteX(toNote);
         const toZ = getStringZ(toNote.stringIndex, count, toX);
         const leapT = Math.max(

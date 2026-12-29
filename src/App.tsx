@@ -50,10 +50,13 @@ export default function App() {
     const preset = targetTuningPresetId ? findTuningPresetById(targetTuningPresetId) : null;
     const parts: string[] = [];
     if (preset) parts.push(preset.shortLabel);
-    if (capoFret > 0) parts.push(`Capo ${capoFret}`);
-    else if (transposeSemitones !== 0) {
+    if (transposeSemitones !== 0) {
       parts.push(`${transposeSemitones > 0 ? '+' : ''}${transposeSemitones} st`);
-    } else if (preset) {
+    }
+    if (capoFret > 0) {
+      parts.push(`Capo ${capoFret}`);
+    }
+    if (preset && transposeSemitones === 0 && capoFret === 0) {
       parts.push('Remapped');
     }
     return parts.join(' · ');
@@ -451,6 +454,7 @@ export default function App() {
         onCapoEnabledChange={studio.handleCapoEnabledChange}
         onCapoAutoChange={studio.handleCapoAutoChange}
         onCapoFretChange={studio.handleCapoFretChange}
+        onResetTuning={studio.handleResetTuning}
       />
 
       <LibraryDrawer

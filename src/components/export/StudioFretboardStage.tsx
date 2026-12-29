@@ -579,11 +579,11 @@ export function StudioFretboardStage({
               </>
             )}
           </group>
-          <DynamicStrings stringCount={stringCount} preset={preset} />
+          <DynamicStrings stringCount={stringCount} preset={preset} capoFret={capoFret} />
           {capoFret > 0 && <CapoBar3D capoFret={capoFret} stringCount={stringCount} />}
-          <NoteMarkers stringCount={stringCount} />
+          <NoteMarkers stringCount={stringCount} capoFret={capoFret} />
           <group ref={orbGroupRef}>
-            <LeapingCometOrbs stringCount={stringCount} />
+            <LeapingCometOrbs stringCount={stringCount} capoFret={capoFret} />
           </group>
           <FretNumbers
             stringCount={stringCount}

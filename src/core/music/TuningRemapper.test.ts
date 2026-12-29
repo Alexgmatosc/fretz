@@ -344,4 +344,46 @@ describe('TuningRemapper', () => {
       expect(eStd[n.stringIndex]! + n.fret).toBe(n.midiPitch);
     }
   });
+
+  it('preserves full chord clusters when sampling >300 notes in suggestOptimalCapo', () => {
+    // 64 full 6-string F#m / Bm / G#m barre chords (= 384 notes > 240)
+    // With Capo 2 in E Standard, F#m (2 4 4 2 2 2) becomes open Em (0 2 2 0 0 0)
+    const fSharpMinor = [
+      { s: 5, f: 2, m: 42 },
+      { s: 4, f: 4, m: 49 },
+      { s: 3, f: 4, m: 54 },
+      { s: 2, f: 2, m: 57 },
+      { s: 1, f: 2, m: 61 },
+      { s: 0, f: 2, m: 66 },
+    ];
+    const bMinorBarre = [
+      { s: 4, f: 2, m: 47 },
+      { s: 3, f: 4, m: 54 },
+      { s: 2, f: 4, m: 59 },
+      { s: 1, f: 3, m: 62 },
+      { s: 0, f: 2, m: 66 },
+    ];
+
+    const longSong: NoteEvent[] = [];
+    for (let bar = 0; bar < 64; bar++) {
+      const shape = bar % 2 === 0 ? fSharpMinor : bMinorBarre;
+      const startMs = bar * 500;
+      for (let i = 0; i < shape.length; i++) {
+        const pt = shape[i]!;
+        longSong.push(
+          makeNote({
+            id: `b${bar}-n${i}`,
+            measureIndex: bar,
+            stringIndex: pt.s,
+            fret: pt.f,
+            midiPitch: pt.m,
+            startMs,
+          }),
+        );
+      }
+    }
+
+    expect(longSong.length).toBeGreaterThan(300);
+    expect(suggestOptimalCapo(longSong, eStd, 0)).toBe(2);
+  });
 });
