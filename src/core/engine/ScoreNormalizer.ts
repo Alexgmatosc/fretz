@@ -84,15 +84,41 @@ export function resolvePlaybackBar(bar: model.Bar): model.Bar {
 }
 
 /**
+ * Resolves mathematical chords for a single track on demand (deferred from initial load).
+ */
+export function resolveChordsForTrack(
+  data: LoadedScoreData,
+  annotatedChordsByTrack: Record<number, ChordEvent[]>,
+  trackIndex: number,
+): ChordEvent[] {
+  const track = data.tracks.find((t) => t.index === trackIndex);
+  if (!track) return [];
+  const resolved = resolveTrackChords(
+    annotatedChordsByTrack[trackIndex] ?? [],
+    data.notesByTrack[trackIndex] ?? [],
+    data.tracks,
+    data.notesByTrack,
+    data.measures,
+    track,
+  );
+  data.chordsByTrack[trackIndex] = resolved;
+  return resolved;
+}
+
+/**
  * Pure score normalizer (DOM-free): unrolls repeats, alternate endings, simile marks (`%`/`%%`),
- * tied note durations, techniques, and full-band mathematical chords into flat Fretz `LoadedScoreData`.
+ * tied note durations, and techniques into flat Fretz `LoadedScoreData`.
+ * Chord resolution is deferred so loading multi-track `.gp*` files does not block the main thread;
+ * only `initialTrackIndex` (when specified) is resolved synchronously.
  */
 export function normalizeScore(
   score: model.Score,
   tickCache: AlphaTabTickCache | null,
+  options?: { resolveInitialTrackIndex?: number | null },
 ): {
   data: LoadedScoreData;
   scoreNoteById: Map<string, model.Note>;
+  annotatedChordsByTrack: Record<number, ChordEvent[]>;
 } {
   const tempoMap = buildTempoSegments(score.tempo, extractTempoChanges(score));
   const useTickCache = Boolean(tickCache && tickCache.masterBars.length > 0);
@@ -318,18 +344,6 @@ export function normalizeScore(
     annotatedChordsByTrack[trackIndex] = annotatedChords;
   });
 
-  // Resolve real chords using full-band mathematical harmonic analysis in Z_12
-  for (const track of tracks) {
-    chordsByTrack[track.index] = resolveTrackChords(
-      annotatedChordsByTrack[track.index] ?? [],
-      notesByTrack[track.index] ?? [],
-      tracks,
-      notesByTrack,
-      measures,
-      track,
-    );
-  }
-
   const metadata: ScoreMetadata = {
     title: score.title || 'Untitled Score',
     artist: score.artist || 'Unknown Artist',
@@ -339,15 +353,25 @@ export function normalizeScore(
     durationMs: totalDurationMs,
   };
 
+  const data: LoadedScoreData = {
+    metadata,
+    tracks,
+    notesByTrack,
+    chordsByTrack,
+    measures,
+    measureStartMs,
+  };
+
+  // Resolve chords synchronously ONLY for the active/initial track so loading multi-track
+  // Guitar Pro files never blocks the main thread; remaining tracks resolve lazily on idle or switch.
+  const initialTrackIndex = options?.resolveInitialTrackIndex ?? 0;
+  if (initialTrackIndex !== null && tracks.some((t) => t.index === initialTrackIndex)) {
+    resolveChordsForTrack(data, annotatedChordsByTrack, initialTrackIndex);
+  }
+
   return {
-    data: {
-      metadata,
-      tracks,
-      notesByTrack,
-      chordsByTrack,
-      measures,
-      measureStartMs,
-    },
+    data,
     scoreNoteById,
+    annotatedChordsByTrack,
   };
 }

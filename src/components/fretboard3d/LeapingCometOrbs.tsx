@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { NoteEvent } from '../../core/engine/types';
@@ -12,8 +12,34 @@ import {
 
 const MAX_ORBS = 4; // Up to 4 simultaneous leaping orbs (handles chords & double-stops!)
 const TRAIL_SEGMENTS = 14; // Smooth luminous tapered comet tail per orb
+const TOTAL_TRAIL_INSTANCES = MAX_ORBS * TRAIL_SEGMENTS;
 const CHORD_GROUP_MS = 28; // Notes within 28ms belong to the same rhythmic attack
 const MAX_LEAP_WINDOW_MS = 380; // Launch arc cleanly ~380ms before the next beat
+
+// Shared module-level geometries & immutable materials (zero per-slot geometry duplication)
+const ORB_CORE_GEO = new THREE.SphereGeometry(0.105, 16, 16);
+const ORB_HALO_GEO = new THREE.SphereGeometry(0.175, 16, 16);
+const TRAIL_SEG_GEO = new THREE.SphereGeometry(0.095, 8, 8);
+
+const ORB_CORE_MAT = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+const ORB_HALO_MAT = new THREE.MeshBasicMaterial({
+  color: '#fde68a',
+  transparent: true,
+  opacity: 0.48,
+  depthWrite: false,
+});
+const TRAIL_INSTANCED_MAT = new THREE.MeshBasicMaterial({
+  color: '#ffffff',
+  transparent: true,
+  opacity: 0.92,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+});
+
+const COLOR_LEGATO = new THREE.Color('#7dd3fc');
+const COLOR_SLIDE = new THREE.Color('#fb923c');
+const COLOR_LEAP = new THREE.Color('#fef08a');
+const ZERO_MATRIX = new THREE.Matrix4().makeScale(0, 0, 0);
 
 interface BeatCluster {
   startMs: number;
@@ -108,44 +134,72 @@ interface LeapingCometOrbsProps {
 
 /**
  * The signature Lesley-style glowing white-gold comet orb(s) with luminous tapered tails
- * that physically leap in graceful 3D parabolic arcs from each note to the next,
- * guiding the player's eye across strings and frets at a locked 60/120 FPS!
+ * that physically leap in graceful 3D parabolic arcs from each note to the next.
+ * All 56 tail segments (4 orbs × 14 segments) render in a SINGLE InstancedMesh draw call.
  */
 export function LeapingCometOrbs({ stringCount }: LeapingCometOrbsProps) {
   const count = Math.max(4, Math.min(8, stringCount));
 
   const orbHeadRefs = useRef<Array<THREE.Group | null>>([]);
-  const trailRefs = useRef<Array<Array<THREE.Mesh | null>>>(
-    Array.from({ length: MAX_ORBS }, () => Array.from({ length: TRAIL_SEGMENTS }, () => null)),
-  );
-  const trailMatRefs = useRef<Array<Array<THREE.MeshBasicMaterial | null>>>(
-    Array.from({ length: MAX_ORBS }, () => Array.from({ length: TRAIL_SEGMENTS }, () => null)),
-  );
+  const trailInstancedRef = useRef<THREE.InstancedMesh | null>(null);
+  const trailActiveFlags = useRef<Uint8Array>(new Uint8Array(TOTAL_TRAIL_INSTANCES));
 
   const orbIndices = useMemo(() => Array.from({ length: MAX_ORBS }, (_, i) => i), []);
-  const trailIndices = useMemo(() => Array.from({ length: TRAIL_SEGMENTS }, (_, i) => i), []);
   const scratchPos = useRef(new THREE.Vector3());
+  const scratchScale = useRef(new THREE.Vector3());
+  const scratchQuat = useRef(new THREE.Quaternion());
+  const scratchMat4 = useRef(new THREE.Matrix4());
+  const scratchColor = useRef(new THREE.Color());
+
+  // Initialize all 56 trail instances as hidden (zero-scaled) once on mount
+  useEffect(() => {
+    const inst = trailInstancedRef.current;
+    if (!inst) return;
+    for (let idx = 0; idx < TOTAL_TRAIL_INSTANCES; idx++) {
+      inst.setMatrixAt(idx, ZERO_MATRIX);
+      inst.setColorAt(idx, COLOR_LEAP);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    trailActiveFlags.current.fill(0);
+  }, []);
 
   useFrame((state) => {
     const { trackNotes } = playbackRef;
     const currentMs = getInterpolatedCurrentMs();
     const elapsed = state.clock.elapsedTime;
+    const trailMesh = trailInstancedRef.current;
+    const activeFlags = trailActiveFlags.current;
+    let matrixDirty = false;
+    let colorDirty = false;
+
+    const hideTrailRange = (orbIdx: number) => {
+      if (!trailMesh) return;
+      const base = orbIdx * TRAIL_SEGMENTS;
+      for (let s = 0; s < TRAIL_SEGMENTS; s++) {
+        const idx = base + s;
+        if (activeFlags[idx] === 1) {
+          activeFlags[idx] = 0;
+          trailMesh.setMatrixAt(idx, ZERO_MATRIX);
+          matrixDirty = true;
+        }
+      }
+    };
 
     if (trackNotes.length === 0) {
       for (let o = 0; o < MAX_ORBS; o++) {
         const head = orbHeadRefs.current[o];
         if (head) head.visible = false;
-        for (let s = 0; s < TRAIL_SEGMENTS; s++) {
-          const seg = trailRefs.current[o]?.[s];
-          if (seg) seg.visible = false;
-        }
+        hideTrailRange(o);
+      }
+      if (trailMesh && matrixDirty) {
+        trailMesh.instanceMatrix.needsUpdate = true;
       }
       return;
     }
 
     const { prevBeat, nextBeat } = findSurroundingBeats(trackNotes, currentMs);
 
-    // Determine how many simultaneous orbs to animate
     const orbCount = Math.min(
       MAX_ORBS,
       Math.max(prevBeat?.notes.length ?? 0, nextBeat?.notes.length ?? 0),
@@ -153,15 +207,11 @@ export function LeapingCometOrbs({ stringCount }: LeapingCometOrbsProps) {
 
     for (let o = 0; o < MAX_ORBS; o++) {
       const head = orbHeadRefs.current[o];
-      const trailRow = trailRefs.current[o];
-      const matRow = trailMatRefs.current[o];
-      if (!head || !trailRow || !matRow) continue;
+      if (!head) continue;
 
       if (o >= orbCount || (!prevBeat && !nextBeat)) {
         head.visible = false;
-        for (let s = 0; s < TRAIL_SEGMENTS; s++) {
-          if (trailRow[s]) trailRow[s]!.visible = false;
-        }
+        hideTrailRange(o);
         continue;
       }
 
@@ -179,9 +229,7 @@ export function LeapingCometOrbs({ stringCount }: LeapingCometOrbsProps) {
         const timeUntil = toNote.startMs - currentMs;
         if (timeUntil > 900 || (toNote.fret === 0 && !toNote.isMuted)) {
           head.visible = false;
-          for (let s = 0; s < TRAIL_SEGMENTS; s++) {
-            if (trailRow[s]) trailRow[s]!.visible = false;
-          }
+          hideTrailRange(o);
           continue;
         }
         const tx = getFretCenterX(toNote.fret);
@@ -189,14 +237,13 @@ export function LeapingCometOrbs({ stringCount }: LeapingCometOrbsProps) {
         const dropProgress = Math.max(0, Math.min(1, 1 - timeUntil / 550));
         head.visible = true;
         head.position.set(tx, 0.14 + (1 - dropProgress) * 1.4, tz);
-        for (let s = 0; s < TRAIL_SEGMENTS; s++) {
-          if (trailRow[s]) trailRow[s]!.visible = false;
-        }
+        hideTrailRange(o);
         continue;
       }
 
       if (!fromNote) {
         head.visible = false;
+        hideTrailRange(o);
         continue;
       }
 
@@ -223,23 +270,16 @@ export function LeapingCometOrbs({ stringCount }: LeapingCometOrbsProps) {
       const leapStartMs = toNote ? toNote.startMs - leapDurationMs : Infinity;
 
       if (!toNote || currentMs < leapStartMs) {
-        // When releasing onto an open string (fret 0), hide the focus orb so it doesn't
-        // look like a finger pressing the nut; the string itself glows red and vibrates.
         if (fromNote.fret === 0 && !fromNote.isMuted) {
           head.visible = false;
-          for (let s = 0; s < TRAIL_SEGMENTS; s++) {
-            if (trailRow[s]) trailRow[s]!.visible = false;
-          }
+          hideTrailRange(o);
           continue;
         }
 
-        // Rest warmly right on top of the active note (riding sideways with bends & vibrato!)
         const activeAgeMs = currentMs - fromNote.startMs;
         if (activeAgeMs > Math.max(1800, fromNote.durationMs + 500)) {
           head.visible = false;
-          for (let s = 0; s < TRAIL_SEGMENTS; s++) {
-            if (trailRow[s]) trailRow[s]!.visible = false;
-          }
+          hideTrailRange(o);
           continue;
         }
 
@@ -247,24 +287,16 @@ export function LeapingCometOrbs({ stringCount }: LeapingCometOrbsProps) {
         head.position.set(fromX, 0.155, fromZ);
         const pulse = 1 + Math.sin(elapsed * 16) * 0.08;
         head.scale.setScalar(pulse);
-        for (let s = 0; s < TRAIL_SEGMENTS; s++) {
-          if (trailRow[s]) trailRow[s]!.visible = false;
-        }
+        hideTrailRange(o);
         continue;
       }
 
-      // If transitioning to an open string (releasing off a fret), hide the comet orb
-      // so the focus cleanly disappears instead of diving onto the nut.
       if (toNote.fret === 0 && !toNote.isMuted) {
         head.visible = false;
-        for (let s = 0; s < TRAIL_SEGMENTS; s++) {
-          if (trailRow[s]) trailRow[s]!.visible = false;
-        }
+        hideTrailRange(o);
         continue;
       }
 
-      // If leaping from an open string to a fretted note, drop the orb smoothly onto the target fret
-      // instead of launching a tail from the nut.
       if (fromNote.fret === 0 && !fromNote.isMuted) {
         const toX = getNoteX(toNote);
         const toZ = getStringZ(toNote.stringIndex, count, toX);
@@ -275,16 +307,11 @@ export function LeapingCometOrbs({ stringCount }: LeapingCometOrbsProps) {
         head.visible = true;
         head.position.set(toX, 0.14 + (1 - leapT) * 0.9, toZ);
         head.scale.setScalar(0.85 + leapT * 0.2);
-        for (let s = 0; s < TRAIL_SEGMENTS; s++) {
-          if (trailRow[s]) trailRow[s]!.visible = false;
-        }
+        hideTrailRange(o);
         continue;
       }
 
-      // Case 3: Active transition from `fromNote` -> `toNote`:
-      // - Slide: hugs the fretboard flush along the string (arcHeight = 0) like a sliding finger!
-      // - Hammer-On / Pull-Off: tight low snap arc with a longer glowing cyan legato trail ("estela")!
-      // - Standard note: graceful parabolic leap!
+      // Case 3: Active parabolic leap / slide / legato transition
       const toX = getNoteX(toNote);
       const toZ = getStringZ(toNote.stringIndex, count, toX);
       const leapT = Math.max(
@@ -300,85 +327,81 @@ export function LeapingCometOrbs({ stringCount }: LeapingCometOrbsProps) {
           : Math.min(1.55, 0.36 + dist * 0.22);
       const baseY = isSlideTransition ? 0.118 : 0.14;
       const trailSpan = isSlideTransition ? 0.65 : isLegatoTransition ? 0.78 : 0.42;
-      const trailColor = isLegatoTransition ? '#7dd3fc' : isSlideTransition ? '#fb923c' : '#fef08a';
+      const baseColor = isLegatoTransition
+        ? COLOR_LEGATO
+        : isSlideTransition
+          ? COLOR_SLIDE
+          : COLOR_LEAP;
 
       sampleParabolicArc(fromX, fromZ, toX, toZ, leapT, arcHeight, baseY, scratchPos.current);
       head.visible = true;
       head.position.copy(scratchPos.current);
       head.scale.setScalar(isSlideTransition ? 1.12 : 1.05);
 
-      // Update tapered luminous comet tail trailing behind the orb
-      for (let s = 0; s < TRAIL_SEGMENTS; s++) {
-        const seg = trailRow[s];
-        const mat = matRow[s];
-        if (!seg || !mat) continue;
+      if (trailMesh) {
+        const base = o * TRAIL_SEGMENTS;
+        for (let s = 0; s < TRAIL_SEGMENTS; s++) {
+          const idx = base + s;
+          const trailFrac = (s + 1) / (TRAIL_SEGMENTS + 1);
+          const sampleT = leapT - trailFrac * trailSpan;
+          if (sampleT < 0) {
+            if (activeFlags[idx] === 1) {
+              activeFlags[idx] = 0;
+              trailMesh.setMatrixAt(idx, ZERO_MATRIX);
+              matrixDirty = true;
+            }
+            continue;
+          }
 
-        const trailFrac = (s + 1) / (TRAIL_SEGMENTS + 1);
-        const sampleT = leapT - trailFrac * trailSpan;
-        if (sampleT < 0) {
-          seg.visible = false;
-          continue;
+          sampleParabolicArc(fromX, fromZ, toX, toZ, sampleT, arcHeight, baseY, scratchPos.current);
+          const taper = Math.max(0.2, 1 - trailFrac * (isLegatoTransition ? 0.72 : 0.85));
+          scratchScale.current.set(taper, taper, taper);
+          scratchMat4.current.compose(
+            scratchPos.current,
+            scratchQuat.current,
+            scratchScale.current,
+          );
+          trailMesh.setMatrixAt(idx, scratchMat4.current);
+          activeFlags[idx] = 1;
+          matrixDirty = true;
+
+          // Additive luminance fade-out along comet tail in 1 single draw call
+          const intensity = Math.max(0.06, (1 - trailFrac) * (isLegatoTransition ? 0.92 : 0.78));
+          scratchColor.current.copy(baseColor).multiplyScalar(intensity);
+          trailMesh.setColorAt(idx, scratchColor.current);
+          colorDirty = true;
         }
-
-        sampleParabolicArc(fromX, fromZ, toX, toZ, sampleT, arcHeight, baseY, scratchPos.current);
-        seg.visible = true;
-        seg.position.copy(scratchPos.current);
-        const taper = Math.max(0.2, 1 - trailFrac * (isLegatoTransition ? 0.72 : 0.85));
-        seg.scale.setScalar(taper);
-        mat.color.set(trailColor);
-        mat.opacity = Math.max(0.05, (1 - trailFrac) * (isLegatoTransition ? 0.88 : 0.72));
       }
+    }
+
+    if (trailMesh) {
+      if (matrixDirty) trailMesh.instanceMatrix.needsUpdate = true;
+      if (colorDirty && trailMesh.instanceColor) trailMesh.instanceColor.needsUpdate = true;
     }
   });
 
   return (
     <group>
+      {/* 4 glowing white-gold comet heads using shared geometries & materials */}
       {orbIndices.map((o) => (
-        <group key={`orb-${o}`}>
-          {/* Bright white-gold glowing comet head */}
-          <group
-            ref={(el) => {
-              orbHeadRefs.current[o] = el;
-            }}
-            visible={false}
-          >
-            <mesh>
-              <sphereGeometry args={[0.105, 16, 16]} />
-              <meshBasicMaterial color="#ffffff" />
-            </mesh>
-            <mesh>
-              <sphereGeometry args={[0.175, 16, 16]} />
-              <meshBasicMaterial color="#fde68a" transparent opacity={0.48} depthWrite={false} />
-            </mesh>
-          </group>
-
-          {/* Tapered glowing comet tail segments */}
-          {trailIndices.map((s) => (
-            <mesh
-              key={`trail-${o}-${s}`}
-              ref={(el) => {
-                if (trailRefs.current[o]) {
-                  trailRefs.current[o]![s] = el;
-                }
-              }}
-              visible={false}
-            >
-              <sphereGeometry args={[0.095, 8, 8]} />
-              <meshBasicMaterial
-                ref={(el) => {
-                  if (trailMatRefs.current[o]) {
-                    trailMatRefs.current[o]![s] = el;
-                  }
-                }}
-                color="#fef08a"
-                transparent
-                opacity={0.5}
-                depthWrite={false}
-              />
-            </mesh>
-          ))}
+        <group
+          key={`orb-${o}`}
+          ref={(el) => {
+            orbHeadRefs.current[o] = el;
+          }}
+          visible={false}
+        >
+          <mesh geometry={ORB_CORE_GEO} material={ORB_CORE_MAT} />
+          <mesh geometry={ORB_HALO_GEO} material={ORB_HALO_MAT} />
         </group>
       ))}
+
+      {/* All 56 tapered comet tail segments batched into 1 InstancedMesh draw call */}
+      <instancedMesh
+        ref={trailInstancedRef}
+        args={[TRAIL_SEG_GEO, TRAIL_INSTANCED_MAT, TOTAL_TRAIL_INSTANCES]}
+        frustumCulled={false}
+      />
     </group>
   );
 }

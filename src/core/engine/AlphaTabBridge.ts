@@ -2,9 +2,9 @@ import { AlphaTabApi, ScrollMode, Settings, model, synth } from '@coderline/alph
 import { findChordAtMs } from '../music/ChordResolver';
 import type { IScoreEngine, ScoreEngineCallbacks } from './contracts';
 import { computeBeatInMeasure, findMeasureAtMs, queryNoteWindow } from './PlaybackClock';
-import { normalizeScore, type AlphaTabTickCache } from './ScoreNormalizer';
+import { normalizeScore, resolveChordsForTrack, type AlphaTabTickCache } from './ScoreNormalizer';
 import { DEFAULT_SOUNDFONT } from './soundFonts';
-import type { LoadedScoreData, NoteEvent } from './types';
+import type { ChordEvent, LoadedScoreData, NoteEvent } from './types';
 
 const DEFAULT_LOOKAHEAD_MS = 450;
 const DEFAULT_SOUNDFONT_URL = DEFAULT_SOUNDFONT.url;
@@ -30,6 +30,9 @@ export class AlphaTabBridge implements IScoreEngine {
   private readonly lookAheadMs: number;
 
   private loadedData: LoadedScoreData | null = null;
+  private annotatedChordsByTrack: Record<number, ChordEvent[]> = {};
+  private resolvedChordTracks = new Set<number>();
+  private idleChordTimer: number | null = null;
   private pendingScoreForMidi: model.Score | null = null;
   private isInternalMidiReload = false;
   private notesOverrideByTrack: Record<number, NoteEvent[] | null> = {};
@@ -65,9 +68,79 @@ export class AlphaTabBridge implements IScoreEngine {
     this.bindEvents();
   }
 
+  private cancelIdleChordResolution(): void {
+    if (this.idleChordTimer !== null) {
+      const g = globalThis as typeof globalThis & {
+        cancelIdleCallback?: (id: number) => void;
+      };
+      if (typeof g.cancelIdleCallback === 'function') {
+        g.cancelIdleCallback(this.idleChordTimer);
+      } else {
+        globalThis.clearTimeout(this.idleChordTimer);
+      }
+      this.idleChordTimer = null;
+    }
+  }
+
+  private ensureTrackChordsResolved(trackIndex: number): ChordEvent[] {
+    const data = this.loadedData;
+    if (!data) return [];
+    if (!this.resolvedChordTracks.has(trackIndex)) {
+      resolveChordsForTrack(data, this.annotatedChordsByTrack, trackIndex);
+      this.resolvedChordTracks.add(trackIndex);
+    }
+    return data.chordsByTrack[trackIndex] ?? [];
+  }
+
+  private scheduleBackgroundChordResolution(): void {
+    this.cancelIdleChordResolution();
+    const data = this.loadedData;
+    if (!data || this.isDisposed) return;
+
+    const pendingTracks = data.tracks
+      .map((t) => t.index)
+      .filter((idx) => !this.resolvedChordTracks.has(idx));
+    if (pendingTracks.length === 0) return;
+
+    const runNext = () => {
+      this.idleChordTimer = null;
+      if (this.isDisposed || this.loadedData !== data) return;
+      const nextIdx = pendingTracks.shift();
+      if (nextIdx !== undefined && !this.resolvedChordTracks.has(nextIdx)) {
+        resolveChordsForTrack(data, this.annotatedChordsByTrack, nextIdx);
+        this.resolvedChordTracks.add(nextIdx);
+      }
+      if (pendingTracks.length > 0) {
+        schedule();
+      }
+    };
+
+    const schedule = () => {
+      const g = globalThis as typeof globalThis & {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      };
+      if (typeof g.requestIdleCallback === 'function') {
+        this.idleChordTimer = g.requestIdleCallback(runNext, { timeout: 1500 });
+      } else {
+        this.idleChordTimer = Number(globalThis.setTimeout(runNext, 120));
+      }
+    };
+
+    schedule();
+  }
+
   private finalizeLoadedScore(score: model.Score, tickCache: AlphaTabTickCache | null): void {
-    const { data: normalized, scoreNoteById } = normalizeScore(score, tickCache);
+    this.cancelIdleChordResolution();
+    const {
+      data: normalized,
+      scoreNoteById,
+      annotatedChordsByTrack,
+    } = normalizeScore(score, tickCache, { resolveInitialTrackIndex: 0 });
     this.loadedData = normalized;
+    this.annotatedChordsByTrack = annotatedChordsByTrack;
+    this.resolvedChordTracks = new Set(
+      normalized.tracks.length > 0 ? [normalized.tracks[0]!.index] : [],
+    );
     this.pendingScoreForMidi = null;
     this.scoreNoteById = scoreNoteById;
     this.mutatedScoreNotes.clear();
@@ -85,6 +158,7 @@ export class AlphaTabBridge implements IScoreEngine {
 
     this.callbacks.onScoreLoaded?.(normalized);
     this.emitPositionSnapshot(0, 0, normalized.metadata.durationMs, 0);
+    this.scheduleBackgroundChordResolution();
   }
 
   private bindEvents(): void {
@@ -185,7 +259,7 @@ export class AlphaTabBridge implements IScoreEngine {
       this.callbacks.onMeasureChange?.(currentMeasure);
     }
 
-    const trackChords = data.chordsByTrack[this.selectedTrackIndex] ?? [];
+    const trackChords = this.ensureTrackChordsResolved(this.selectedTrackIndex);
     const currentChord = findChordAtMs(trackChords, currentMs);
     const chordKey = currentChord ? `${currentChord.measureIndex}:${currentChord.name}` : '';
     if (chordKey !== this.lastEmittedChordKey) {
@@ -231,6 +305,7 @@ export class AlphaTabBridge implements IScoreEngine {
     this.selectedTrackIndex = trackIndex;
     this.lastEmittedMeasure = -1;
     this.lastEmittedChordKey = '';
+    this.ensureTrackChordsResolved(trackIndex);
 
     const scoreTrack = this.api.score?.tracks[trackIndex];
     if (scoreTrack) {
@@ -680,6 +755,7 @@ export class AlphaTabBridge implements IScoreEngine {
   public dispose(): void {
     if (this.isDisposed) return;
     this.isDisposed = true;
+    this.cancelIdleChordResolution();
     if (this.pendingMidiReloadUnsub) {
       this.pendingMidiReloadUnsub();
       this.pendingMidiReloadUnsub = null;
@@ -687,6 +763,8 @@ export class AlphaTabBridge implements IScoreEngine {
     this.scoreNoteById.clear();
     this.mutatedScoreNotes.clear();
     this.notesOverrideByTrack = {};
+    this.annotatedChordsByTrack = {};
+    this.resolvedChordTracks.clear();
     this.loadedData = null;
     this.pendingScoreForMidi = null;
     this.api.destroy();

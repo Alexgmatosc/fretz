@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
-import { getInterpolatedCurrentMs, playbackRef } from '../../store/playbackRef';
+import { subscribeFrame } from '../../store/frameScheduler';
+import { playbackRef } from '../../store/playbackRef';
 import { useAppStore } from '../../store/useAppStore';
 
 interface TimelineBarProps {
@@ -17,30 +18,34 @@ export function TimelineBar({ onSeekMeasure, onSetLoopRange }: TimelineBarProps)
   const timeReadoutRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
-    let rafId = 0;
     let lastTick = 0;
+    let lastPct = '';
+    let lastText = '';
 
-    const tick = (now: number) => {
-      if (now - lastTick >= 80) {
-        lastTick = now;
-        const currentMs = getInterpolatedCurrentMs(now);
-        const { endMs } = playbackRef;
-        if (progressFillRef.current) {
-          const pct = endMs > 0 ? Math.min(100, Math.max(0, (currentMs / endMs) * 100)) : 0;
-          progressFillRef.current.style.width = `${pct.toFixed(2)}%`;
-        }
-        if (timeReadoutRef.current) {
-          const curSec = Math.floor(Math.max(0, currentMs) / 1000);
-          const endSec = Math.floor(Math.max(0, endMs) / 1000);
-          const fmt = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-          timeReadoutRef.current.textContent = `${fmt(curSec)} / ${fmt(endSec)}`;
+    return subscribeFrame((frame) => {
+      if (frame.now - lastTick < 80) return;
+      lastTick = frame.now;
+
+      const { endMs } = playbackRef;
+      if (progressFillRef.current) {
+        const pct = endMs > 0 ? Math.min(100, Math.max(0, (frame.currentMs / endMs) * 100)) : 0;
+        const pctStr = `${pct.toFixed(2)}%`;
+        if (pctStr !== lastPct) {
+          lastPct = pctStr;
+          progressFillRef.current.style.width = pctStr;
         }
       }
-      rafId = window.requestAnimationFrame(tick);
-    };
-
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
+      if (timeReadoutRef.current) {
+        const curSec = Math.floor(Math.max(0, frame.currentMs) / 1000);
+        const endSec = Math.floor(Math.max(0, endMs) / 1000);
+        const fmt = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+        const text = `${fmt(curSec)} / ${fmt(endSec)}`;
+        if (text !== lastText) {
+          lastText = text;
+          timeReadoutRef.current.textContent = text;
+        }
+      }
+    }, 300);
   }, []);
 
   if (measures.length === 0) {

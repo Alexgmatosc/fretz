@@ -13,6 +13,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { findTuningPresetById } from '../../core/music/TuningRemapper';
+import { subscribeFrame } from '../../store/frameScheduler';
 import { playbackRef } from '../../store/playbackRef';
 import { useAppStore } from '../../store/useAppStore';
 
@@ -67,58 +68,51 @@ export function TransportBar({
   const beatDotsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    let rafId = 0;
     let lastTick = 0;
     let lastBeat = -1;
     let lastTotal = -1;
     let lastPlaying = false;
 
-    const tick = (now: number) => {
-      if (now - lastTick >= 50) {
-        lastTick = now;
-        const container = beatDotsRef.current;
-        if (container) {
-          const { currentBeatInMeasure, beatsPerMeasure, isPlaying } = playbackRef;
-          if (
-            currentBeatInMeasure !== lastBeat ||
-            beatsPerMeasure !== lastTotal ||
-            isPlaying !== lastPlaying
-          ) {
-            lastBeat = currentBeatInMeasure;
-            lastTotal = beatsPerMeasure;
-            lastPlaying = isPlaying;
+    return subscribeFrame((frame) => {
+      if (frame.now - lastTick < 50) return;
+      lastTick = frame.now;
+      const container = beatDotsRef.current;
+      if (!container) return;
 
-            const count = Math.max(2, Math.min(8, beatsPerMeasure));
-            if (container.children.length !== count) {
-              container.replaceChildren();
-              for (let i = 0; i < count; i++) {
-                const dot = document.createElement('span');
-                dot.className = 'h-1.5 w-1.5 rounded-full bg-white/15';
-                container.appendChild(dot);
-              }
-            }
+      const { currentBeatInMeasure, beatsPerMeasure, isPlaying } = playbackRef;
+      if (
+        currentBeatInMeasure !== lastBeat ||
+        beatsPerMeasure !== lastTotal ||
+        isPlaying !== lastPlaying
+      ) {
+        lastBeat = currentBeatInMeasure;
+        lastTotal = beatsPerMeasure;
+        lastPlaying = isPlaying;
 
-            for (let i = 0; i < count; i++) {
-              const dot = container.children[i] as HTMLElement | undefined;
-              if (!dot) continue;
-              const isActive = isPlaying && i === currentBeatInMeasure;
-              if (isActive && i === 0) {
-                dot.className = 'h-1.5 w-1.5 rounded-full bg-amber-400';
-              } else if (isActive) {
-                dot.className = 'h-1.5 w-1.5 rounded-full bg-[#3b82f6]';
-              } else {
-                dot.className = 'h-1.5 w-1.5 rounded-full bg-white/15';
-              }
-            }
+        const count = Math.max(2, Math.min(8, beatsPerMeasure));
+        if (container.children.length !== count) {
+          container.replaceChildren();
+          for (let i = 0; i < count; i++) {
+            const dot = document.createElement('span');
+            dot.className = 'h-1.5 w-1.5 rounded-full bg-white/15';
+            container.appendChild(dot);
+          }
+        }
+
+        for (let i = 0; i < count; i++) {
+          const dot = container.children[i] as HTMLElement | undefined;
+          if (!dot) continue;
+          const isActive = isPlaying && i === currentBeatInMeasure;
+          if (isActive && i === 0) {
+            dot.className = 'h-1.5 w-1.5 rounded-full bg-amber-400';
+          } else if (isActive) {
+            dot.className = 'h-1.5 w-1.5 rounded-full bg-[#3b82f6]';
+          } else {
+            dot.className = 'h-1.5 w-1.5 rounded-full bg-white/15';
           }
         }
       }
-
-      rafId = window.requestAnimationFrame(tick);
-    };
-
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
+    }, 250);
   }, []);
 
   const isPlaying = status === 'playing';

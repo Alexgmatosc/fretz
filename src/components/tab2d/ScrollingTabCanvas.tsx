@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, type MutableRefObject } from 'react';
 import type { MeasureInfo, NoteEvent } from '../../core/engine/types';
 import { getStringLabels } from '../../core/music/TuningHelper';
+import { subscribeFrame, wakeFrameScheduler } from '../../store/frameScheduler';
 import { getInterpolatedCurrentMs, playbackRef } from '../../store/playbackRef';
 
 interface ScrollingTabCanvasProps {
@@ -91,9 +92,92 @@ export function ScrollingTabCanvas({
 
     let width = container.clientWidth || 900;
     let height = container.clientHeight || 156;
+    let dpr = Math.min(2, window.devicePixelRatio || 1);
+
+    // Offscreen static layer caches (rebuilt ONLY on resize / stringCount / tuning change)
+    const staticBgCanvas = document.createElement('canvas');
+    const staticBgCtx = staticBgCanvas.getContext('2d', { alpha: transparent });
+    const staticRailCanvas = document.createElement('canvas');
+    const staticRailCtx = staticRailCanvas.getContext('2d', { alpha: transparent });
+
+    const topPad = 26;
+    const bottomPad = 18;
+
+    const rebuildStaticLayers = () => {
+      const playheadX = Math.max(LEFT_RAIL_WIDTH + 64, width * PLAYHEAD_RATIO);
+      const usableHeight = Math.max(60, height - topPad - bottomPad);
+      const stringSpacing = count > 1 ? usableHeight / (count - 1) : 0;
+
+      // 1. Static background + horizontal string lines
+      staticBgCanvas.width = Math.max(1, Math.floor(width * dpr));
+      staticBgCanvas.height = Math.max(1, Math.floor(height * dpr));
+      if (staticBgCtx) {
+        staticBgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if (transparent) {
+          staticBgCtx.clearRect(0, 0, width, height);
+        } else {
+          staticBgCtx.fillStyle = '#18191d';
+          staticBgCtx.fillRect(0, 0, width, height);
+
+          staticBgCtx.fillStyle = '#141518';
+          staticBgCtx.fillRect(LEFT_RAIL_WIDTH, 0, playheadX - LEFT_RAIL_WIDTH, height);
+        }
+
+        for (let s = 0; s < count; s++) {
+          const y = topPad + s * stringSpacing;
+          staticBgCtx.strokeStyle = transparent
+            ? 'rgba(241, 245, 249, 0.3)'
+            : 'rgba(148, 163, 184, 0.24)';
+          staticBgCtx.lineWidth = 1 + (s / Math.max(1, count - 1)) * 1.0;
+          staticBgCtx.beginPath();
+          staticBgCtx.moveTo(LEFT_RAIL_WIDTH, y);
+          staticBgCtx.lineTo(width, y);
+          staticBgCtx.stroke();
+        }
+      }
+
+      // 2. Static left tuning rail + string labels (drawn over scrolling notes to clip cleanly)
+      staticRailCanvas.width = Math.max(1, Math.floor((LEFT_RAIL_WIDTH + 2) * dpr));
+      staticRailCanvas.height = Math.max(1, Math.floor(height * dpr));
+      if (staticRailCtx) {
+        staticRailCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if (transparent) {
+          staticRailCtx.clearRect(0, 0, LEFT_RAIL_WIDTH + 2, height);
+        } else {
+          staticRailCtx.fillStyle = '#0d1322';
+          staticRailCtx.fillRect(0, 0, LEFT_RAIL_WIDTH, height);
+          staticRailCtx.strokeStyle = '#1e293b';
+          staticRailCtx.lineWidth = 1;
+          staticRailCtx.beginPath();
+          staticRailCtx.moveTo(LEFT_RAIL_WIDTH, 0);
+          staticRailCtx.lineTo(LEFT_RAIL_WIDTH, height);
+          staticRailCtx.stroke();
+        }
+
+        staticRailCtx.textAlign = 'center';
+        staticRailCtx.textBaseline = 'middle';
+        staticRailCtx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+        staticRailCtx.fillStyle = transparent ? 'rgba(248, 250, 252, 0.85)' : '#94a3b8';
+        for (let s = 0; s < count; s++) {
+          const y = topPad + s * stringSpacing;
+          staticRailCtx.fillText(stringLabels[s] ?? '', LEFT_RAIL_WIDTH * 0.5, y);
+        }
+      }
+    };
+
+    let lastDrawnCurrentMs = -1;
+    let lastDrawnPlaying = false;
+    let lastDrawnTrackLen = -1;
+    let lastDrawnUpdatedAt = -1;
+
+    // Reusable per-string tracker (avoids allocating `new Map()` every frame!)
+    const lastNoteByString: Array<{ note: NoteEvent; x: number; y: number } | null> = Array.from(
+      { length: 8 },
+      () => null,
+    );
 
     const resize = () => {
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      dpr = Math.min(2, window.devicePixelRatio || 1);
       width = container.clientWidth || 900;
       height = container.clientHeight || 156;
       canvas.width = Math.floor(width * dpr);
@@ -101,49 +185,39 @@ export function ScrollingTabCanvas({
       canvas.style.width = `${width}px`;
       canvas.style.height = `${height}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      rebuildStaticLayers();
+      lastDrawnCurrentMs = -1;
+      wakeFrameScheduler(200);
     };
 
     resize();
     const observer = new ResizeObserver(resize);
     observer.observe(container);
 
-    let rafId = 0;
-    let lastDrawMs = 0;
-    let lastDrawnCurrentMs = -1;
-    let lastDrawnPlaying = false;
-    let lastDrawnTrackLen = -1;
-    let lastDrawnUpdatedAt = -1;
-    const minFrameMs = transparent ? 1000 / 60 : 1000 / 45; // True 60 FPS for video export overlays; 45 FPS battery-saver in practice mode
-
     const drawFrame = (currentMs: number, isPlaying: boolean) => {
       const { trackNotes, measures } = playbackRef;
 
       const playheadX = Math.max(LEFT_RAIL_WIDTH + 64, width * PLAYHEAD_RATIO);
-      const topPad = 26;
-      const bottomPad = 18;
       const usableHeight = Math.max(60, height - topPad - bottomPad);
       const stringSpacing = count > 1 ? usableHeight / (count - 1) : 0;
 
+      // 1. Blit pre-rendered static backdrop + string lines in a single drawImage call
       ctx.globalAlpha = 1;
       if (transparent) {
         ctx.clearRect(0, 0, width, height);
-      } else {
-        // Songsterr-style matte dark charcoal backdrop
-        ctx.fillStyle = '#18191d';
-        ctx.fillRect(0, 0, width, height);
-
-        // Subtle past-zone tint behind playhead
-        ctx.fillStyle = '#141518';
-        ctx.fillRect(LEFT_RAIL_WIDTH, 0, playheadX - LEFT_RAIL_WIDTH, height);
       }
+      ctx.drawImage(staticBgCanvas, 0, 0, width, height);
 
       const visibleStartMs = currentMs - ((playheadX - LEFT_RAIL_WIDTH) / PIXELS_PER_SECOND) * 1000;
       const visibleEndMs = currentMs + ((width - playheadX) / PIXELS_PER_SECOND) * 1000;
 
-      // 1. Measure gridlines + bar numbers
+      // 2. Measure gridlines + bar numbers (O(log N) binary search culling)
       ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
+      ctx.strokeStyle = 'rgba(100, 116, 139, 0.28)';
+      ctx.lineWidth = 1;
+      ctx.fillStyle = '#64748b';
 
       const firstMeasureIdx = findFirstMeasureIndex(measures, visibleStartMs);
       for (let i = firstMeasureIdx; i < measures.length; i++) {
@@ -153,26 +227,12 @@ export function ScrollingTabCanvas({
         const x = playheadX + ((m.startMs - currentMs) / 1000) * PIXELS_PER_SECOND;
         if (x < LEFT_RAIL_WIDTH) continue;
 
-        ctx.strokeStyle = 'rgba(100, 116, 139, 0.28)';
-        ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(x, topPad - 6);
         ctx.lineTo(x, height - bottomPad + 6);
         ctx.stroke();
 
-        ctx.fillStyle = '#64748b';
         ctx.fillText(String(m.index + 1), x + 5, 5);
-      }
-
-      // 2. Horizontal string lines
-      for (let s = 0; s < count; s++) {
-        const y = topPad + s * stringSpacing;
-        ctx.strokeStyle = transparent ? 'rgba(241, 245, 249, 0.3)' : 'rgba(148, 163, 184, 0.24)';
-        ctx.lineWidth = 1 + (s / Math.max(1, count - 1)) * 1.0;
-        ctx.beginPath();
-        ctx.moveTo(LEFT_RAIL_WIDTH, y);
-        ctx.lineTo(width, y);
-        ctx.stroke();
       }
 
       // 3. Playhead vertical guide
@@ -189,7 +249,7 @@ export function ScrollingTabCanvas({
 
       // 4. First pass: draw technique connectors (H/P slur arcs & Slides) behind note pills
       const firstNoteIdx = findFirstNoteIndex(trackNotes, visibleStartMs - 1500);
-      const lastNoteByString = new Map<number, { note: NoteEvent; x: number; y: number }>();
+      for (let s = 0; s < 8; s++) lastNoteByString[s] = null;
 
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -198,14 +258,14 @@ export function ScrollingTabCanvas({
         const note = trackNotes[i]!;
         if (note.startMs > visibleEndMs + 150) break;
 
+        const strIdx = Math.min(count - 1, Math.max(0, note.stringIndex));
         const x = playheadX + ((note.startMs - currentMs) / 1000) * PIXELS_PER_SECOND;
-        const y = topPad + Math.min(count - 1, Math.max(0, note.stringIndex)) * stringSpacing;
-        const prev = lastNoteByString.get(note.stringIndex);
+        const y = topPad + strIdx * stringSpacing;
+        const prev = lastNoteByString[strIdx];
 
         if ((prev && prev.note.isHammerOn) || (prev && prev.note.isPullOff)) {
           const midX = (prev.x + x) * 0.5;
           const arcY = y - 16;
-          ctx.save();
           ctx.strokeStyle = '#38bdf8';
           ctx.lineWidth = 1.5;
           ctx.beginPath();
@@ -216,20 +276,17 @@ export function ScrollingTabCanvas({
           ctx.fillStyle = '#38bdf8';
           ctx.font = '700 9px ui-monospace, SFMono-Regular, Menlo, monospace';
           ctx.fillText(prev.note.isHammerOn ? 'H' : 'P', midX, arcY - 4);
-          ctx.restore();
         } else if (prev && prev.note.isSlide) {
           const rising = note.fret >= prev.note.fret;
-          ctx.save();
           ctx.strokeStyle = '#fb923c';
           ctx.lineWidth = 1.6;
           ctx.beginPath();
           ctx.moveTo(prev.x + 11, rising ? y + 5 : y - 5);
           ctx.lineTo(x - 11, rising ? y - 5 : y + 5);
           ctx.stroke();
-          ctx.restore();
         }
 
-        lastNoteByString.set(note.stringIndex, { note, x, y });
+        lastNoteByString[strIdx] = { note, x, y };
       }
 
       // 5. Second pass: draw notes, sustain trails, bends, vibrato, PM, harmonics
@@ -258,18 +315,15 @@ export function ScrollingTabCanvas({
 
         // Sustain trail bar
         if (durationPx > 24 && !note.isMuted) {
-          ctx.save();
           ctx.globalAlpha = isActive ? 0.45 : isPast ? alpha * 0.4 : 0.22;
           ctx.fillStyle = color;
           ctx.beginPath();
           ctx.roundRect(x + 8, y - 3, Math.max(0, durationPx - 12), 6, 3);
           ctx.fill();
-          ctx.restore();
         }
 
-        // Graphical Bend + Hold + Release arrow (Lesley / Guitar Pro style!)
+        // Graphical Bend + Hold + Release arrow
         if (note.isBend) {
-          ctx.save();
           ctx.globalAlpha = alpha;
           const bendColor = isActive ? '#fbbf24' : '#e2e8f0';
           ctx.strokeStyle = bendColor;
@@ -283,13 +337,11 @@ export function ScrollingTabCanvas({
             note.bendCurve.length >= 3 &&
             (note.bendCurve[note.bendCurve.length - 1]?.quarterTones ?? 4) < note.bendQuarterTones;
 
-          // Curved bend-up stem
           ctx.beginPath();
           ctx.moveTo(bx, by);
           ctx.quadraticCurveTo(bx + 11, by, bx + 11, peakY);
           ctx.stroke();
 
-          // Upward arrowhead
           ctx.beginPath();
           ctx.moveTo(bx + 11, peakY - 4);
           ctx.lineTo(bx + 8, peakY + 2);
@@ -302,7 +354,6 @@ export function ScrollingTabCanvas({
             ctx.fillText(formatBendLabel(note.bendQuarterTones), bx + 11, peakY - 8);
           }
 
-          // Hold + Release line if GP bend curve returns downward
           if (hasRelease && durationPx > 28) {
             const releaseX = Math.min(x + durationPx - 6, bx + Math.max(24, durationPx * 0.65));
             ctx.beginPath();
@@ -311,7 +362,6 @@ export function ScrollingTabCanvas({
             ctx.quadraticCurveTo(releaseX, peakY, releaseX, by - 2);
             ctx.stroke();
 
-            // Downward release arrowhead
             ctx.beginPath();
             ctx.moveTo(releaseX, by + 1);
             ctx.lineTo(releaseX - 3, by - 4);
@@ -319,12 +369,10 @@ export function ScrollingTabCanvas({
             ctx.closePath();
             ctx.fill();
           }
-          ctx.restore();
         }
 
         // Graphical Vibrato wave (~)
         if (note.isVibrato) {
-          ctx.save();
           ctx.globalAlpha = alpha;
           ctx.strokeStyle = '#34d399';
           ctx.lineWidth = 1.4;
@@ -338,27 +386,17 @@ export function ScrollingTabCanvas({
             else ctx.lineTo(px, py);
           }
           ctx.stroke();
-          ctx.restore();
         }
 
         // Palm Mute tag (PM)
         if (note.isPalmMute) {
-          ctx.save();
           ctx.globalAlpha = alpha * 0.9;
           ctx.fillStyle = '#94a3b8';
           ctx.font = '700 8px ui-monospace, SFMono-Regular, Menlo, monospace';
           ctx.fillText('PM', x, Math.max(10, y - 15));
-          ctx.restore();
         }
 
-        // Note pill / cutout with rich contrast & active glow
-        ctx.save();
-        ctx.globalAlpha = alpha;
-        ctx.fillStyle = isActive
-          ? color
-          : transparent
-            ? 'rgba(10, 12, 20, 0.82)'
-            : 'rgba(11, 15, 25, 0.94)';
+        // Note pill / cutout with layered translucent halo glow (zero `ctx.shadowBlur` cost!)
         const displayLabel = note.isMuted
           ? 'X'
           : note.isHarmonic
@@ -368,14 +406,31 @@ export function ScrollingTabCanvas({
               : String(note.fret);
         const pillW = Math.max(21, displayLabel.length * 8 + 9);
         const pillH = 19;
-        if (isActive && playbackRef.exportTimeMs === null) {
-          ctx.shadowColor = color;
-          ctx.shadowBlur = transparent ? 12 : 8;
+        const pillX = x - pillW * 0.5;
+        const pillY = y - pillH * 0.5;
+
+        if (isActive) {
+          ctx.fillStyle = color;
+          ctx.globalAlpha = alpha * (transparent ? 0.22 : 0.16);
+          ctx.beginPath();
+          ctx.roundRect(pillX - 4.5, pillY - 4.5, pillW + 9, pillH + 9, 9.5);
+          ctx.fill();
+
+          ctx.globalAlpha = alpha * (transparent ? 0.42 : 0.32);
+          ctx.beginPath();
+          ctx.roundRect(pillX - 2, pillY - 2, pillW + 4, pillH + 4, 7.5);
+          ctx.fill();
         }
+
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = isActive
+          ? color
+          : transparent
+            ? 'rgba(10, 12, 20, 0.82)'
+            : 'rgba(11, 15, 25, 0.94)';
         ctx.beginPath();
-        ctx.roundRect(x - pillW * 0.5, y - pillH * 0.5, pillW, pillH, 6);
+        ctx.roundRect(pillX, pillY, pillW, pillH, 6);
         ctx.fill();
-        ctx.shadowBlur = 0;
 
         if (!isActive) {
           ctx.strokeStyle = note.isGhost ? 'rgba(148,163,184,0.65)' : color;
@@ -392,55 +447,14 @@ export function ScrollingTabCanvas({
           ? '800 12px ui-monospace, SFMono-Regular, Menlo, monospace'
           : '700 11px ui-monospace, SFMono-Regular, Menlo, monospace';
         ctx.fillText(displayLabel, x, y + 0.5);
-        ctx.restore();
       }
 
-      // 6. Left tuning rail
+      // 6. Blit pre-rendered left tuning rail over scrolled notes
       ctx.globalAlpha = 1;
       if (transparent) {
         ctx.clearRect(0, 0, LEFT_RAIL_WIDTH, height);
-      } else {
-        ctx.fillStyle = '#0d1322';
-        ctx.fillRect(0, 0, LEFT_RAIL_WIDTH, height);
-        ctx.strokeStyle = '#1e293b';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(LEFT_RAIL_WIDTH, 0);
-        ctx.lineTo(LEFT_RAIL_WIDTH, height);
-        ctx.stroke();
       }
-
-      ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.fillStyle = transparent ? 'rgba(248, 250, 252, 0.85)' : '#94a3b8';
-      for (let s = 0; s < count; s++) {
-        const y = topPad + s * stringSpacing;
-        ctx.fillText(stringLabels[s] ?? '', LEFT_RAIL_WIDTH * 0.5, y);
-      }
-    };
-
-    const render = (now: number) => {
-      const currentMs = getInterpolatedCurrentMs(now);
-      const { trackNotes, isPlaying, lastUpdatedAt } = playbackRef;
-
-      // Skip redundant redraws completely when paused (or during deterministic offline export)
-      if (playbackRef.exportTimeMs === null) {
-        const stateChanged =
-          Math.abs(currentMs - lastDrawnCurrentMs) > 0.25 ||
-          isPlaying !== lastDrawnPlaying ||
-          trackNotes.length !== lastDrawnTrackLen ||
-          lastUpdatedAt !== lastDrawnUpdatedAt;
-
-        if (stateChanged && (!isPlaying || now - lastDrawMs >= minFrameMs)) {
-          lastDrawMs = now;
-          lastDrawnCurrentMs = currentMs;
-          lastDrawnPlaying = isPlaying;
-          lastDrawnTrackLen = trackNotes.length;
-          lastDrawnUpdatedAt = lastUpdatedAt;
-          drawFrame(currentMs, isPlaying);
-        }
-      }
-
-      rafId = window.requestAnimationFrame(render);
+      ctx.drawImage(staticRailCanvas, 0, 0, LEFT_RAIL_WIDTH + 2, height);
     };
 
     if (renderNowRef) {
@@ -449,13 +463,31 @@ export function ScrollingTabCanvas({
       };
     }
 
-    rafId = window.requestAnimationFrame(render);
+    // Subscribe to Fretz's single master rAF scheduler at native 60/120 Hz (zero 45 FPS judder!)
+    const unsubscribe = subscribeFrame((frame) => {
+      if (playbackRef.exportTimeMs !== null) return;
+
+      const { trackNotes } = playbackRef;
+      const stateChanged =
+        Math.abs(frame.currentMs - lastDrawnCurrentMs) > 0.2 ||
+        frame.isPlaying !== lastDrawnPlaying ||
+        trackNotes.length !== lastDrawnTrackLen ||
+        frame.lastUpdatedAt !== lastDrawnUpdatedAt;
+
+      if (stateChanged) {
+        lastDrawnCurrentMs = frame.currentMs;
+        lastDrawnPlaying = frame.isPlaying;
+        lastDrawnTrackLen = trackNotes.length;
+        lastDrawnUpdatedAt = frame.lastUpdatedAt;
+        drawFrame(frame.currentMs, frame.isPlaying);
+      }
+    }, 500);
 
     return () => {
       if (renderNowRef) {
         renderNowRef.current = null;
       }
-      window.cancelAnimationFrame(rafId);
+      unsubscribe();
       observer.disconnect();
     };
   }, [count, stringLabels, transparent, renderNowRef]);

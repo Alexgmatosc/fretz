@@ -33,6 +33,7 @@ import {
   type SavedLoopPreset,
   type SavedSongSummary,
 } from '../store/persistence';
+import { wakeFrameScheduler } from '../store/frameScheduler';
 import {
   playbackRef,
   resetPlaybackRef,
@@ -62,7 +63,9 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
   const [isDragging, setIsDragging] = useState(false);
   const [instrumentModel, setInstrumentModel] = useState<InstrumentModelId>('strat-red-glb');
   const [cameraPreset, setCameraPreset] = useState<CameraPresetId>('focus');
-  const [targetFps, setTargetFps] = useState<30 | 60>(30);
+  const [targetFps, setTargetFps] = useState<30 | 60>(() =>
+    typeof window !== 'undefined' && window.innerWidth < 768 ? 30 : 60,
+  );
   const [practiceMode, setPracticeMode] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [exportStudioOpen, setExportStudioOpen] = useState(false);
@@ -148,6 +151,7 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
           playbackRef.endMs = data.metadata.durationMs;
           playbackRef.selectedTrackIndex = initialTrackIndex;
           setPlaybackTrackData(data.notesByTrack[initialTrackIndex] ?? [], data.measures);
+          wakeFrameScheduler(900);
 
           useAppStore
             .getState()
@@ -179,6 +183,7 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
           playbackRef.isPlaying = isPlaying;
           playbackRef.lastSyncPerfMs = performance.now();
           playbackRef.lastUpdatedAt = playbackRef.lastSyncPerfMs;
+          wakeFrameScheduler(750);
           useAppStore.getState().setStatus(isPlaying ? 'playing' : 'paused');
           audioSyncRef.current?.syncToSongMs(playbackRef.currentMs, isPlaying, true);
           if (!isPlaying) {
@@ -223,6 +228,7 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
           playbackRef.beatsPerMeasure = snapshot.beatsPerMeasure;
           playbackRef.lastSyncPerfMs = performance.now();
           setPlaybackNotesSnapshot(snapshot.activeNotes, snapshot.upcomingNotes);
+          wakeFrameScheduler(450);
           audioSyncRef.current?.syncToSongMs(snapshot.currentMs, playbackRef.isPlaying, false);
           fallbackSynthRef.current?.syncActiveNotes(snapshot.activeNotes, playbackRef.isPlaying);
         },
@@ -800,7 +806,7 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
   const activeStringCount =
     effectiveStringCount ??
     selectedTrack?.stringCount ??
-    (instrumentModel === 'fender-pbass' ? 4 : 6);
+    (instrumentModel === 'fender-pbass' || instrumentModel === 'jazz-bass-glb' ? 4 : 6);
   const activeTuning = effectiveTuning ?? selectedTrack?.tuning ?? [];
   const canPlay = Boolean(metadata) && status !== 'loading';
 
