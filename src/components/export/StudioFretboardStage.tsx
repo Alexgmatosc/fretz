@@ -201,8 +201,8 @@ function StudioGuitarMaterialPolish({
     const applyPolish = () => {
       group.traverse((obj) => {
         if (!(obj instanceof THREE.Mesh)) return;
-        obj.castShadow = true;
-        obj.receiveShadow = true;
+        obj.castShadow = false;
+        obj.receiveShadow = false;
 
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         for (const m of mats) {
@@ -496,7 +496,6 @@ export function StudioFretboardStage({
     <WebGLErrorBoundary onRetry={() => {}}>
       <Canvas
         frameloop={isExporting ? 'never' : 'always'}
-        shadows
         dpr={2}
         gl={{
           alpha: true,
@@ -508,12 +507,6 @@ export function StudioFretboardStage({
         }}
         onCreated={({ gl }) => {
           gl.setClearColor(0x000000, 0);
-          // Bake static 2048px guitar shadow map once (guitar & light don't move -> 0ms shadow cost/frame)
-          gl.shadowMap.autoUpdate = false;
-          gl.shadowMap.needsUpdate = true;
-          window.setTimeout(() => {
-            gl.shadowMap.needsUpdate = true;
-          }, 350);
           onCanvasReady(gl.domElement);
         }}
         camera={{
@@ -523,28 +516,18 @@ export function StudioFretboardStage({
           far: 160,
         }}
       >
-        {/* Studio-exclusive 4-point cinematic lighting + crisp 2048px soft shadow key */}
-        <ambientLight intensity={0.78} />
-        <hemisphereLight args={['#e2e8f0', '#0f172a', 0.65]} />
-        <directionalLight
-          position={[9, 26, 12]}
-          intensity={2.25}
-          castShadow
-          shadow-mapSize-width={2048}
-          shadow-mapSize-height={2048}
-          shadow-camera-left={-18}
-          shadow-camera-right={18}
-          shadow-camera-top={14}
-          shadow-camera-bottom={-14}
-          shadow-bias={-0.0003}
-        />
-        <pointLight position={[-6, 11, -7]} intensity={1.45} color="#38bdf8" distance={45} />
-        <pointLight position={[22, 10, 9]} intensity={1.5} color="#fde68a" distance={45} />
+        {/* Realistic multi-point studio lighting (softboxes + key + warm/cool rim, zero harsh shadows) */}
+        <ambientLight intensity={0.72} />
+        <hemisphereLight args={['#f1f5f9', '#111827', 0.85]} />
+        <directionalLight position={[10, 24, 12]} intensity={2.05} color="#fff8eb" />
+        <directionalLight position={[-12, 14, -8]} intensity={0.75} color="#bae6fd" />
+        <pointLight position={[-6, 11, -7]} intensity={1.35} color="#38bdf8" distance={45} />
+        <pointLight position={[22, 10, 9]} intensity={1.45} color="#fde68a" distance={45} />
         <spotLight
           position={[8, 18, -10]}
-          angle={0.48}
-          penumbra={0.8}
-          intensity={1.65}
+          angle={0.5}
+          penumbra={0.9}
+          intensity={1.4}
           color="#f8fafc"
         />
 
@@ -560,17 +543,20 @@ export function StudioFretboardStage({
           orbGroupRef={orbGroupRef}
         />
 
-        <group ref={guitarGroupRef} rotation={[0, diagonalY, 0]}>
-          {useGlbModel ? (
-            <Suspense fallback={<NeckMesh stringCount={stringCount} preset={preset} />}>
-              <GlbGuitarModel />
-            </Suspense>
-          ) : (
-            <>
-              <InstrumentBody stringCount={stringCount} preset={preset} />
-              <NeckMesh stringCount={stringCount} preset={preset} />
-            </>
-          )}
+        <group rotation={[0, diagonalY, 0]}>
+          {/* Only physical guitar geometry receives studio material polish */}
+          <group ref={guitarGroupRef}>
+            {useGlbModel ? (
+              <Suspense fallback={<NeckMesh stringCount={stringCount} preset={preset} />}>
+                <GlbGuitarModel />
+              </Suspense>
+            ) : (
+              <>
+                <InstrumentBody stringCount={stringCount} preset={preset} />
+                <NeckMesh stringCount={stringCount} preset={preset} />
+              </>
+            )}
+          </group>
           <DynamicStrings stringCount={stringCount} preset={preset} />
           <NoteMarkers stringCount={stringCount} />
           <group ref={orbGroupRef}>
