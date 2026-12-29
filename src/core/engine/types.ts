@@ -33,7 +33,6 @@ export interface NoteEvent {
   isHarmonic: boolean; // <>
   isLetRing: boolean; // LR
   isGhost: boolean; // (fret)
-  velocity?: number; // Normalized 0.0 - 1.0 dynamics for velocity layers
 }
 
 export interface ChordEvent {
@@ -52,7 +51,6 @@ export interface TrackInfo {
   volume: number; // 0.0 - 1.0
   isMuted: boolean;
   isSolo: boolean;
-  midiProgram?: number; // GM program 0 - 127 for DSP profile detection
 }
 
 export interface MeasureInfo {

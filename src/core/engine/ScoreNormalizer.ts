@@ -195,7 +195,6 @@ export function normalizeScore(
     const stringCount = rawTuning.length > 0 ? rawTuning.length : 6;
     const tuning = getNormalizedTuning(rawTuning, stringCount);
     const rawVolume = track.playbackInfo?.volume ?? 15;
-    const midiProgram = track.playbackInfo?.program ?? 0;
 
     tracks.push({
       index: trackIndex,
@@ -206,7 +205,6 @@ export function normalizeScore(
       volume: Math.max(0, Math.min(1, rawVolume / 16)),
       isMuted: Boolean(track.playbackInfo?.isMute),
       isSolo: Boolean(track.playbackInfo?.isSolo),
-      midiProgram,
     });
 
     const rawEvents: NoteEvent[] = [];
@@ -333,7 +331,6 @@ export function normalizeScore(
                 isHarmonic: Boolean(note.isHarmonic),
                 isLetRing: Boolean(note.isLetRing),
                 isGhost: Boolean(note.isGhost),
-                velocity: Math.max(0.05, Math.min(1, (note.playbackVelocity || 95) / 127)),
               });
             });
           });

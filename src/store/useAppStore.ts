@@ -1,12 +1,4 @@
 import { create } from 'zustand';
-import type {
-  AudioEngineMode,
-  AudioEngineSnapshot,
-  AudioEngineStatus,
-  AudioEngineTelemetry,
-  DspProfileId,
-  DspProfileOverride,
-} from '../core/audio/types';
 import { DEFAULT_SOUNDFONT } from '../core/engine/soundFonts';
 import type { TuningMode } from '../core/music/TuningRemapper';
 import type {
@@ -27,15 +19,6 @@ interface AppState {
   activeSoundFontId: string;
   activeSoundFontLabel: string;
   layeredSoundFonts: string[];
-  audioEnginePreferred: AudioEngineMode;
-  audioEngineActive: AudioEngineMode;
-  audioEngineStatus: AudioEngineStatus;
-  audioEngineFallbackReason: string | null;
-  wasmInsertAttached: boolean;
-  dspProfileOverride: DspProfileOverride;
-  detectedDspProfile: DspProfileId;
-  activeDspProfile: DspProfileId;
-  audioTelemetry: AudioEngineTelemetry;
   metadata: ScoreMetadata | null;
   measures: MeasureInfo[];
   tracks: TrackInfo[];
@@ -73,9 +56,6 @@ interface AppState {
   setActiveSoundFont: (id: string, label: string) => void;
   addLayeredSoundFont: (label: string) => void;
   clearLayeredSoundFonts: () => void;
-  setAudioEngineSnapshot: (snapshot: AudioEngineSnapshot) => void;
-  setWasmInsertAttached: (attached: boolean) => void;
-  setDspProfileOverride: (override: DspProfileOverride) => void;
   setScoreLoaded: (
     metadata: ScoreMetadata,
     measures: MeasureInfo[],
@@ -129,24 +109,6 @@ export const useAppStore = create<AppState>((set) => ({
   activeSoundFontId: DEFAULT_SOUNDFONT.id,
   activeSoundFontLabel: DEFAULT_SOUNDFONT.shortName,
   layeredSoundFonts: [],
-  audioEnginePreferred: 'nam-studio',
-  audioEngineActive: 'native-fallback',
-  audioEngineStatus: 'initializing',
-  audioEngineFallbackReason: null,
-  wasmInsertAttached: false,
-  dspProfileOverride: 'auto',
-  detectedDspProfile: 'clean-guitar',
-  activeDspProfile: 'clean-guitar',
-  audioTelemetry: {
-    activeVoices: 0,
-    cachedSampleSlots: 0,
-    sampleMemoryBytes: 0,
-    wasmHeapBytes: 0,
-    estimatedLatencyMs: 0,
-    sampleRate: 48000,
-    irName: 'Eminence Governor 1x12',
-    ampModelName: 'Fender Deluxe Reverb (NAM)',
-  },
   metadata: null,
   measures: [],
   tracks: [],
@@ -196,19 +158,6 @@ export const useAppStore = create<AppState>((set) => ({
       layeredSoundFonts: [...state.layeredSoundFonts, label],
     })),
   clearLayeredSoundFonts: () => set({ layeredSoundFonts: [] }),
-  setAudioEngineSnapshot: (snapshot) =>
-    set({
-      audioEnginePreferred: snapshot.preferredMode,
-      audioEngineActive: snapshot.activeMode,
-      audioEngineStatus: snapshot.status,
-      audioEngineFallbackReason: snapshot.fallbackReason,
-      dspProfileOverride: snapshot.dspProfileOverride,
-      detectedDspProfile: snapshot.detectedProfile,
-      activeDspProfile: snapshot.activeProfile,
-      audioTelemetry: snapshot.telemetry,
-    }),
-  setWasmInsertAttached: (wasmInsertAttached) => set({ wasmInsertAttached }),
-  setDspProfileOverride: (dspProfileOverride) => set({ dspProfileOverride }),
   setScoreLoaded: (metadata, measures, tracks, noteCountByTrack) =>
     set({
       metadata,

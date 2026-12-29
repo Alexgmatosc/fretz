@@ -5,7 +5,6 @@ import { defineConfig } from 'vite';
 
 // https://vite.dev/config/
 export default defineConfig({
-  assetsInclude: ['**/*.wasm'],
   plugins: [react(), tailwindcss(), alphaTab({ assetOutputDir: false })],
   build: {
     chunkSizeWarningLimit: 1800,

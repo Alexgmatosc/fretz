@@ -12,8 +12,8 @@ flowchart TD
   Render["Renderers (Three.js FretboardScene / StudioFretboardStage / Canvas 2D Tab)"]
   Contracts["Core Contracts (src/core/engine/contracts.ts + types.ts)"]
   CoreMusic["Pure Music Core (ScoreNormalizer, PlaybackClock, ChordResolver, TuningRemapper, FingerHeuristic, DifficultyAnalyzer)"]
-  CoreAudio["Audio Engines (AudioEngineManager, HybridWasmAudioEngine, AlphaTabBridge, FallbackSynth, AudioSyncEngine)"]
-  API["Serverless Edge Proxies (api/songs.ts, api/drive-songs.ts, api/drive-file.ts)"]
+  CoreAudio["Audio Engines (AlphaTabBridge, FallbackSynth, AudioSyncEngine)"]
+  API["Serverless Edge Proxies (api/drive-songs.ts, api/drive-file.ts)"]
 
   UI --> Hooks
   UI --> Render
@@ -31,7 +31,7 @@ flowchart TD
 2. **Zero React `setState` per tick:** High-frequency playback timestamps and active/upcoming note slices flow exclusively through `src/store/playbackRef.ts`. Zustand (`useAppStore.ts`) only updates on discrete user interactions or measure/chord boundaries.
 3. **Explicit Engine Contracts (`src/core/engine/contracts.ts`):**
    - `IScoreEngine` — implemented on web by `AlphaTabBridge` (delegating pure unrolling/normalization to `ScoreNormalizer.ts`).
-   - `IAudioSynthEngine` / `IAudioEngine` — coordinated by `AudioEngineManager` (`src/core/audio/`), which initializes the real-time `HybridWasmAudioEngine` (`AudioWorklet` + `public/audio/fretz-dsp.wasm` with UPOLS FFT IR convolution, wave-shaping, multiband bass compression, and LRU multi-layer dry samples) and transparently falls back to native `@coderline/alphatab` + `FallbackSynth` if unsupported or if runtime errors occur.
+   - `IAudioSynthEngine` — implemented on web by `FallbackSynth`; target interface for the future hybrid WebAudio/WASM + IR engine (#15) and native audio units.
    - `IExternalAudioSync` — implemented on web by `AudioSyncEngine`.
 
 ## Future Native / VST3 / AU / WASM Mapping
@@ -43,6 +43,5 @@ flowchart TD
 | `src/core/engine/ScoreNormalizer.ts`                                                                            | Pure (alphaTab AST → flat arrays) | Native GP3–GP8 parser → flat `NoteEvent[]` buffer                      |
 | `src/core/music/*` (`ChordResolver`, `TuningRemapper`, `DifficultyAnalyzer`, `FingerHeuristic`, `TuningHelper`) | 100% pure, zero browser APIs      | Direct port to Rust/C++ crate compiled to native + WASM                |
 | `IScoreEngine` (`AlphaTabBridge.ts`)                                                                            | Browser Web API adapter           | Host transport adapter (VST3/AU `ProcessContext` or standalone engine) |
-| `IAudioEngine` (`AudioEngineManager.ts`, `HybridWasmAudioEngine.ts`)                                            | WebAudio + WASM DSP kernel        | Direct port of `fretz-dsp` routines to Rust/C++ VST3/AU `processBlock` |
-| `src/core/audio/DspProfileSelector.ts`, `ImpulseResponseBank.ts`, `MultiLayerSampleBank.ts`                     | 100% pure DSP config / IR / LRU   | Shared DSP parameter & IR presets across web, desktop, and VST3/AU     |
+| `IAudioSynthEngine` (`FallbackSynth.ts`)                                                                        | WebAudio adapter                  | `AudioWorklet` + WASM DSP (#15) or native VST3/AU audio callback       |
 | `src/core/export/OfflineMp4Exporter.ts`                                                                         | WebCodecs + `mp4-muxer`           | Native VideoToolbox / MediaFoundation / FFmpeg CLI pipeline            |

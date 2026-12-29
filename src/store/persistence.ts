@@ -3,7 +3,6 @@ import type {
   CameraPresetId,
   InstrumentModelId,
 } from '../components/fretboard3d/instrumentPresets';
-import type { AudioEngineMode } from '../core/audio/types';
 import type { ScoreMetadata } from '../core/engine/types';
 
 const HISTORY_INDEX_KEY = 'fretflow:songs:index:v1';
@@ -37,7 +36,6 @@ export interface UserPreferences {
   cameraPreset: CameraPresetId;
   targetFps: 30 | 60;
   dynamicBackgroundEnabled: boolean;
-  audioEnginePreferred: AudioEngineMode;
 }
 
 export function buildSongId(fileName: string, metadata: ScoreMetadata): string {

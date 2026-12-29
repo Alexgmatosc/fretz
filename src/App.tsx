@@ -449,8 +449,6 @@ export default function App() {
           void studio.handleLoadCustomSoundFont(file, append)
         }
         onResetSoundFontLayers={studio.handleResetSoundFontLayers}
-        onAudioEngineModeChange={studio.handleAudioEngineModeChange}
-        onDspProfileOverrideChange={studio.handleDspProfileOverrideChange}
       />
     </div>
   );

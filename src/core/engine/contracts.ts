@@ -82,8 +82,6 @@ export interface IScoreEngine {
   loadSoundFontFile(file: File, append?: boolean): Promise<void>;
   resetSoundFonts(): void;
   getLoadedScore(): LoadedScoreData | null;
-  getOutputAudioContext(): AudioContext | null;
-  attachOutputInsert(node: AudioNode): (() => void) | null;
   captureAudioStream(): CapturedAudioStream | null;
   exportAudioRangePcm(
     startMeasure: number,

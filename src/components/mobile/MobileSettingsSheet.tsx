@@ -73,7 +73,6 @@ export function MobileSettingsSheet({
   const setShowChords = useAppStore((s) => s.setShowChords);
   const dynamicBgEnabled = useAppStore((s) => s.dynamicBackgroundEnabled);
   const setDynamicBgEnabled = useAppStore((s) => s.setDynamicBackgroundEnabled);
-  const audioEngineActive = useAppStore((s) => s.audioEngineActive);
 
   if (sheet === 'none') return null;
 
@@ -388,13 +387,7 @@ export function MobileSettingsSheet({
               >
                 <span>Audio Engine</span>
                 <span className="font-mono text-[11px]">
-                  {fallbackSynthEnabled
-                    ? 'Mobile Fallback'
-                    : audioEngineActive === 'nam-studio'
-                      ? 'NAM Studio + DI'
-                      : audioEngineActive === 'eco-ir'
-                        ? 'Eco Real IR + DI'
-                        : 'SoundFont (SF3)'}
+                  {fallbackSynthEnabled ? 'WebAudio (Mobile Fallback)' : 'SoundFont (SF2)'}
                 </span>
               </button>
 

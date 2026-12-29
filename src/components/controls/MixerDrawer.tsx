@@ -1,6 +1,5 @@
 import { useRef } from 'react';
 import {
-  Cpu,
   Layers,
   Music2,
   RotateCcw,
@@ -10,8 +9,6 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { DSP_PROFILES, getDspProfileMeta } from '../../core/audio/DspProfileSelector';
-import type { AudioEngineMode, DspProfileOverride } from '../../core/audio/types';
 import { ACCEPTED_SOUNDFONT_EXTENSIONS, BUILT_IN_SOUNDFONTS } from '../../core/engine/soundFonts';
 import { formatTuningSummary } from '../../core/music/TuningHelper';
 import { useAppStore } from '../../store/useAppStore';
@@ -24,8 +21,6 @@ interface MixerDrawerProps {
   onSelectBuiltInSoundFont: (soundFontId: string) => void;
   onLoadCustomSoundFont: (file: File, append: boolean) => void;
   onResetSoundFontLayers: () => void;
-  onAudioEngineModeChange: (mode: AudioEngineMode) => void;
-  onDspProfileOverrideChange: (override: DspProfileOverride) => void;
 }
 
 export function MixerDrawer({
@@ -36,8 +31,6 @@ export function MixerDrawer({
   onSelectBuiltInSoundFont,
   onLoadCustomSoundFont,
   onResetSoundFontLayers,
-  onAudioEngineModeChange,
-  onDspProfileOverrideChange,
 }: MixerDrawerProps) {
   const replaceInputRef = useRef<HTMLInputElement>(null);
   const layerInputRef = useRef<HTMLInputElement>(null);
@@ -52,22 +45,6 @@ export function MixerDrawer({
   const soundFontReady = useAppStore((s) => s.soundFontReady);
   const soundFontProgress = useAppStore((s) => s.soundFontProgress);
   const layeredSoundFonts = useAppStore((s) => s.layeredSoundFonts);
-  const audioEnginePreferred = useAppStore((s) => s.audioEnginePreferred);
-  const audioEngineActive = useAppStore((s) => s.audioEngineActive);
-  const audioEngineStatus = useAppStore((s) => s.audioEngineStatus);
-  const audioEngineFallbackReason = useAppStore((s) => s.audioEngineFallbackReason);
-  const wasmInsertAttached = useAppStore((s) => s.wasmInsertAttached);
-  const dspProfileOverride = useAppStore((s) => s.dspProfileOverride);
-  const detectedDspProfile = useAppStore((s) => s.detectedDspProfile);
-  const activeDspProfile = useAppStore((s) => s.activeDspProfile);
-  const audioTelemetry = useAppStore((s) => s.audioTelemetry);
-
-  const isRealEngineActive =
-    audioEngineActive === 'nam-studio' ||
-    audioEngineActive === 'eco-ir' ||
-    audioEngineActive === 'hybrid-wasm';
-  const detectedMeta = getDspProfileMeta(detectedDspProfile);
-  const activeMeta = getDspProfileMeta(activeDspProfile);
 
   if (!mixerOpen) {
     return null;
@@ -124,162 +101,6 @@ export function MixerDrawer({
         </div>
 
         <div className="flex-1 divide-y divide-white/8 overflow-y-auto">
-          {/* Hybrid WASM Audio Engine & Dynamic DSP Profiles */}
-          <section className="space-y-3 px-5 py-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5">
-                <Cpu className="h-3.5 w-3.5 text-neutral-400" aria-hidden="true" />
-                <span className="text-[11px] font-semibold tracking-wider text-neutral-400 uppercase">
-                  Audio Engine &amp; DSP
-                </span>
-              </div>
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 font-mono text-[10px] font-medium ${
-                  isRealEngineActive
-                    ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/35'
-                    : audioEngineStatus === 'initializing'
-                      ? 'bg-amber-500/15 text-amber-200 ring-1 ring-amber-500/30'
-                      : 'bg-white/6 text-neutral-300 ring-1 ring-white/10'
-                }`}
-              >
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    isRealEngineActive
-                      ? 'bg-emerald-400'
-                      : audioEngineStatus === 'initializing'
-                        ? 'animate-pulse bg-amber-400'
-                        : 'bg-neutral-400'
-                  }`}
-                />
-                {audioEngineActive === 'nam-studio'
-                  ? wasmInsertAttached
-                    ? 'NAM Studio Active'
-                    : 'NAM Studio Ready'
-                  : audioEngineActive === 'eco-ir'
-                    ? wasmInsertAttached
-                      ? 'Eco Real IR Active'
-                      : 'Eco Real IR Ready'
-                    : audioEngineStatus === 'initializing'
-                      ? 'Initializing'
-                      : audioEngineStatus === 'fallback'
-                        ? 'Native Fallback'
-                        : 'Native SoundFont'}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#111215] p-1">
-              <button
-                type="button"
-                aria-pressed={audioEnginePreferred === 'nam-studio'}
-                onClick={() => onAudioEngineModeChange('nam-studio')}
-                className={`rounded-md px-2 py-1.5 text-[11px] font-semibold transition ${
-                  audioEnginePreferred === 'nam-studio'
-                    ? 'bg-[#3b82f6] text-white shadow-sm'
-                    : 'text-neutral-400 hover:text-white'
-                }`}
-              >
-                NAM Studio
-              </button>
-              <button
-                type="button"
-                aria-pressed={audioEnginePreferred === 'eco-ir'}
-                onClick={() => onAudioEngineModeChange('eco-ir')}
-                className={`rounded-md px-2 py-1.5 text-[11px] font-semibold transition ${
-                  audioEnginePreferred === 'eco-ir'
-                    ? 'bg-emerald-600 text-white shadow-sm'
-                    : 'text-neutral-400 hover:text-white'
-                }`}
-              >
-                Eco IR
-              </button>
-              <button
-                type="button"
-                aria-pressed={audioEnginePreferred === 'native-fallback'}
-                onClick={() => onAudioEngineModeChange('native-fallback')}
-                className={`rounded-md px-2 py-1.5 text-[11px] font-semibold transition ${
-                  audioEnginePreferred === 'native-fallback'
-                    ? 'bg-[#2a2f38] text-white shadow-sm'
-                    : 'text-neutral-400 hover:text-white'
-                }`}
-              >
-                SoundFont
-              </button>
-            </div>
-
-            {audioEngineFallbackReason && (
-              <p className="rounded-md border border-amber-500/25 bg-amber-500/10 px-2.5 py-1.5 text-[10px] leading-snug text-amber-200">
-                Transparent fallback active: {audioEngineFallbackReason}
-              </p>
-            )}
-
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <label
-                  htmlFor="dsp-profile-select"
-                  className="text-[11px] font-medium text-neutral-300"
-                >
-                  DSP Profile
-                </label>
-                <span className="font-mono text-[10px] text-neutral-500">
-                  {dspProfileOverride === 'auto'
-                    ? `Auto: ${detectedMeta.shortLabel}`
-                    : activeMeta.shortLabel}
-                </span>
-              </div>
-              <select
-                id="dsp-profile-select"
-                value={dspProfileOverride}
-                onChange={(e) => onDspProfileOverrideChange(e.target.value as DspProfileOverride)}
-                className="h-8 w-full rounded-lg border border-white/10 bg-[#111215] px-2.5 text-xs text-neutral-100 focus:border-[#3b82f6] focus:outline-none"
-              >
-                <option value="auto" className="bg-[#16181c]">
-                  Auto ({detectedMeta.label})
-                </option>
-                {DSP_PROFILES.map((profile) => (
-                  <option key={profile.id} value={profile.id} className="bg-[#16181c]">
-                    {profile.label}
-                  </option>
-                ))}
-              </select>
-              <p className="text-[10px] text-neutral-500">{activeMeta.description}</p>
-            </div>
-
-            {isRealEngineActive && (
-              <div className="space-y-1.5">
-                {audioTelemetry.ampModelName && (
-                  <div className="flex items-center justify-between rounded-md border border-white/6 bg-[#111215] px-2.5 py-1.5 text-[10px]">
-                    <span className="truncate font-medium text-neutral-200">
-                      {audioTelemetry.ampModelName}
-                    </span>
-                    <span className="ml-2 shrink-0 font-mono text-neutral-400">
-                      {audioTelemetry.irName}
-                    </span>
-                  </div>
-                )}
-                <div className="grid grid-cols-3 gap-1.5">
-                  <div className="rounded-md border border-white/6 bg-[#111215] px-2 py-1.5 text-center">
-                    <div className="font-mono text-[10px] font-semibold text-white tabular-nums">
-                      {audioTelemetry.estimatedLatencyMs.toFixed(1)} ms
-                    </div>
-                    <div className="text-[9px] text-neutral-500 uppercase">Latency</div>
-                  </div>
-                  <div className="rounded-md border border-white/6 bg-[#111215] px-2 py-1.5 text-center">
-                    <div className="font-mono text-[10px] font-semibold text-white tabular-nums">
-                      {(audioTelemetry.sampleMemoryBytes / (1024 * 1024)).toFixed(1)} MB
-                    </div>
-                    <div className="text-[9px] text-neutral-500 uppercase">DI Cache</div>
-                  </div>
-                  <div className="rounded-md border border-white/6 bg-[#111215] px-2 py-1.5 text-center">
-                    <div className="font-mono text-[10px] font-semibold text-white tabular-nums">
-                      {audioTelemetry.activeVoices} / {audioTelemetry.cachedSampleSlots}
-                    </div>
-                    <div className="text-[9px] text-neutral-500 uppercase">Voices/DI</div>
-                  </div>
-                </div>
-              </div>
-            )}
-          </section>
-
           {/* Track Strips */}
           <section className="space-y-2 px-5 py-4">
             <div className="mb-2 flex items-center justify-between">
