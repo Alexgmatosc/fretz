@@ -59,18 +59,43 @@ describe('PercussionAnalyzer', () => {
     };
 
     const hits = extractPercussionHits(tracks, notesByTrack);
-    expect(hits).toEqual([
-      { startMs: 500, strength: 1.0 },
-      { startMs: 1000, strength: 0.85 },
-    ]);
+    expect(hits).toHaveLength(2);
+    expect(hits[0]!.startMs).toBe(500);
+    expect(hits[1]!.startMs).toBe(1000);
+    // Sparse groove (<= 1.5 hits/sec) boosts gently without exceeding 1.0
+    expect(hits[0]!.strength).toBeCloseTo(1.0, 2);
+    expect(hits[1]!.strength).toBeCloseTo(Math.min(1, 0.85 * 1.12), 2);
+  });
+
+  it('attenuates dense snare rolls so rapid hits stay subtle and never strobe', () => {
+    const tracks = [makeTrack(0, 'Percussion')];
+    const sparse = extractPercussionHits(tracks, {
+      0: [makeNote(0, 1000, 38)],
+    });
+    const snareRoll = extractPercussionHits(tracks, {
+      0: [
+        makeNote(0, 1000, 38),
+        makeNote(0, 1120, 38),
+        makeNote(0, 1240, 38),
+        makeNote(0, 1360, 38),
+        makeNote(0, 1480, 38),
+        makeNote(0, 1600, 38),
+        makeNote(0, 1720, 38),
+        makeNote(0, 1840, 38),
+        makeNote(0, 1960, 38),
+        makeNote(0, 2080, 38),
+      ],
+    });
+
+    expect(snareRoll[5]!.strength).toBeLessThan(sparse[0]!.strength * 0.4);
   });
 
   it('decays smoothly after each hit and returns 0 before the first hit', () => {
     const hits = [{ startMs: 500, strength: 1.0 }];
     expect(evaluatePercussionFlash(hits, 400)).toBe(0);
     expect(evaluatePercussionFlash(hits, 500)).toBeCloseTo(1.0, 4);
-    const after135 = evaluatePercussionFlash(hits, 635);
-    expect(after135).toBeCloseTo(Math.exp(-1), 2);
+    const after120 = evaluatePercussionFlash(hits, 620);
+    expect(after120).toBeCloseTo(Math.exp(-1), 2);
     expect(evaluatePercussionFlash(hits, 1500)).toBe(0);
   });
 });

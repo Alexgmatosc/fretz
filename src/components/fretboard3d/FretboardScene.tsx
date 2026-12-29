@@ -126,8 +126,8 @@ void main() {
 
   // Subtle white percussion pulse centered on the stage (never washes out strings)
   float centerMask = smoothstep(1.35, 0.0, length((vUv - vec2(0.5, 0.5)) * vec2(1.0, 1.15)));
-  float flashAmt = uFlash * (0.075 + centerMask * 0.085);
-  col = mix(col, vec3(0.95, 0.97, 1.0), clamp(flashAmt, 0.0, 0.16));
+  float flashAmt = uFlash * (0.045 + centerMask * 0.065);
+  col = mix(col, vec3(0.95, 0.97, 1.0), clamp(flashAmt, 0.0, 0.11));
 
   col += ditherNoise(gl_FragCoord.xy);
   gl_FragColor = vec4(max(col, vec3(0.0)), 1.0);
@@ -277,7 +277,7 @@ function DynamicBackdrop({ baseColor, enabled }: { baseColor: string; enabled: b
     if (glowRef.current) {
       const flash = mat ? (mat.uniforms.uFlash!.value as number) : 0;
       glowRef.current.color.setRGB(p.orbA.r / 255, p.orbA.g / 255, p.orbA.b / 255);
-      glowRef.current.intensity = 0.35 + currentIntensity.current * 1.15 + flash * 0.55;
+      glowRef.current.intensity = 0.35 + currentIntensity.current * 1.15 + flash * 0.3;
     }
   });
 

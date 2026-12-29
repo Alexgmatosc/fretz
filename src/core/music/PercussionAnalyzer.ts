@@ -7,7 +7,22 @@ export interface PercussionHit {
 }
 
 const MERGE_WINDOW_MS = 32;
-const DECAY_TIME_CONSTANT_MS = 135;
+const DECAY_TIME_CONSTANT_MS = 120;
+const DENSITY_WINDOW_MS = 1600;
+
+/**
+ * Computes a smooth density multiplier (0.28 .. 1.12) from the local hit rate:
+ * - Sparse grooves (<= 1.5 hits/sec) get a tiny boost so hits breathe subtly.
+ * - Dense snare rolls / blast beats (>= 6 hits/sec) duck sharply to avoid strobing or saturation.
+ */
+function computeDensityGain(hitsPerSec: number): number {
+  if (hitsPerSec <= 1.5) return 1.12;
+  if (hitsPerSec >= 6.0) return 0.28;
+  const t = (hitsPerSec - 1.5) / (6.0 - 1.5);
+  // Smooth ease so transitions between sparse and busy sections feel organic
+  const smooth = t * t * (3 - 2 * t);
+  return 1.12 + (0.28 - 1.12) * smooth;
+}
 
 /**
  * Returns the visual flash weight (0..1) for a General MIDI percussion note.
@@ -90,6 +105,30 @@ export function extractPercussionHits(
     } else {
       merged.push({ startMs: hit.startMs, strength: hit.strength });
     }
+  }
+
+  // Density-adaptive attenuation computed once on load (zero per-frame cost):
+  // sparse grooves breathe slightly brighter; rapid snare/double-kick sections soften automatically.
+  const halfWindow = DENSITY_WINDOW_MS * 0.5;
+  const densitySec = DENSITY_WINDOW_MS / 1000;
+  let winStart = 0;
+  let winEnd = 0;
+
+  for (let i = 0; i < merged.length; i++) {
+    const t = merged[i]!.startMs;
+    while (winStart < merged.length && merged[winStart]!.startMs < t - halfWindow) {
+      winStart++;
+    }
+    while (winEnd < merged.length && merged[winEnd]!.startMs <= t + halfWindow) {
+      winEnd++;
+    }
+    const localCount = winEnd - winStart;
+    const hitsPerSec = localCount / densitySec;
+    const gain = computeDensityGain(hitsPerSec);
+    const prevGapMs = i > 0 ? t - merged[i - 1]!.startMs : Infinity;
+    // Extra micro-softening on very tight consecutive hits (< 180 ms) such as snare rolls/fills
+    const rollDuck = prevGapMs < 180 ? 0.45 + 0.55 * (prevGapMs / 180) : 1.0;
+    merged[i]!.strength = Math.min(1.0, merged[i]!.strength * gain * rollDuck);
   }
 
   return merged;

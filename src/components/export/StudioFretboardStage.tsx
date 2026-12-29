@@ -298,9 +298,9 @@ const STUDIO_ATMOSPHERE_FRAG = /* glsl */ `
 
     // Subtle white percussion pulse synced to kick/snare/crash hits
     float flashCenter = smoothstep(1.25, 0.0, length((vUv - vec2(0.5, 0.5)) * vec2(1.0, 1.1)));
-    float flashAmt = uFlash * (0.065 + flashCenter * 0.085);
+    float flashAmt = uFlash * (0.04 + flashCenter * 0.06);
     vec3 col = uAccent * (keyGlow + beams) + uSecondary * rimGlow + vec3(0.95, 0.97, 1.0) * flashAmt + grain;
-    float alpha = clamp(keyGlow * 0.78 + rimGlow * 0.65 + beams * 0.9 + flashAmt, 0.0, 0.85);
+    float alpha = clamp(keyGlow * 0.78 + rimGlow * 0.65 + beams * 0.9 + flashAmt, 0.0, 0.84);
     gl_FragColor = vec4(col, alpha);
   }
 `;
