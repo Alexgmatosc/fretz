@@ -9,6 +9,7 @@ import {
   Maximize2,
   Minimize2,
   Play,
+  Settings,
   Upload,
   X,
 } from 'lucide-react';
@@ -17,6 +18,7 @@ import { DiagnosticsPanel } from './components/controls/DiagnosticsPanel';
 import { FingerLegend } from './components/controls/FingerLegend';
 import { LibraryDrawer } from './components/controls/LibraryDrawer';
 import { MixerDrawer } from './components/controls/MixerDrawer';
+import { SettingsDrawer } from './components/controls/SettingsDrawer';
 import { ShortcutsModal } from './components/controls/ShortcutsModal';
 import { TimelineBar } from './components/controls/TimelineBar';
 import { TransportBar } from './components/controls/TransportBar';
@@ -44,6 +46,7 @@ export default function App() {
   const transposeSemitones = useAppStore((s) => s.transposeSemitones);
   const capoFret = useAppStore((s) => s.capoFret);
   const setTuningOpen = useAppStore((s) => s.setTuningOpen);
+  const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
 
   const hasTuningBadge = targetTuningPresetId !== null || transposeSemitones !== 0 || capoFret > 0;
   const tuningBadgeText = (() => {
@@ -238,6 +241,16 @@ export default function App() {
                     <Upload className="h-3.5 w-3.5 text-neutral-300" aria-hidden="true" />
                   )}
                   <span>{studio.fileName ? 'Open' : 'Open .gp'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  title="Configuración y paletas de color"
+                  aria-label="Open settings and color palettes"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-white/8 bg-[#111215] text-neutral-400 transition hover:bg-[#1d2026] hover:text-white"
+                >
+                  <Settings className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
 
                 <button
@@ -455,6 +468,11 @@ export default function App() {
         onCapoAutoChange={studio.handleCapoAutoChange}
         onCapoFretChange={studio.handleCapoFretChange}
         onResetTuning={studio.handleResetTuning}
+      />
+
+      <SettingsDrawer
+        onColorThemeChange={studio.handleColorThemeChange}
+        onToggleDynamicBackground={studio.handleToggleDynamicBackground}
       />
 
       <LibraryDrawer

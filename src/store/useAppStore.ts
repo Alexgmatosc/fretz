@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { DEFAULT_SOUNDFONT } from '../core/engine/soundFonts';
 import type { TuningMode } from '../core/music/TuningRemapper';
+import { DEFAULT_COLOR_THEME_ID, type ColorThemeId } from '../core/visual/colorThemes';
 import type {
   ChordEvent,
   MeasureInfo,
@@ -52,6 +53,8 @@ interface AppState {
   // UI toggles
   mixerOpen: boolean;
   tuningOpen: boolean;
+  settingsOpen: boolean;
+  colorThemeId: ColorThemeId;
   showChords: boolean;
   showDiagnostics: boolean;
   dynamicBackgroundEnabled: boolean;
@@ -99,6 +102,8 @@ interface AppState {
   updateSpeedTrainer: (patch: Partial<SpeedTrainerConfig>) => void;
   setMixerOpen: (open: boolean) => void;
   setTuningOpen: (open: boolean) => void;
+  setSettingsOpen: (open: boolean) => void;
+  setColorThemeId: (themeId: ColorThemeId) => void;
   setShowChords: (show: boolean) => void;
   setShowDiagnostics: (show: boolean) => void;
   setDynamicBackgroundEnabled: (enabled: boolean) => void;
@@ -154,6 +159,8 @@ export const useAppStore = create<AppState>((set) => ({
 
   mixerOpen: false,
   tuningOpen: false,
+  settingsOpen: false,
+  colorThemeId: DEFAULT_COLOR_THEME_ID,
   showChords: false,
   showDiagnostics: false,
   dynamicBackgroundEnabled: true,
@@ -239,9 +246,24 @@ export const useAppStore = create<AppState>((set) => ({
       speedTrainer: { ...state.speedTrainer, ...patch },
     })),
   setMixerOpen: (mixerOpen) =>
-    set((state) => ({ mixerOpen, tuningOpen: mixerOpen ? false : state.tuningOpen })),
+    set((state) => ({
+      mixerOpen,
+      tuningOpen: mixerOpen ? false : state.tuningOpen,
+      settingsOpen: mixerOpen ? false : state.settingsOpen,
+    })),
   setTuningOpen: (tuningOpen) =>
-    set((state) => ({ tuningOpen, mixerOpen: tuningOpen ? false : state.mixerOpen })),
+    set((state) => ({
+      tuningOpen,
+      mixerOpen: tuningOpen ? false : state.mixerOpen,
+      settingsOpen: tuningOpen ? false : state.settingsOpen,
+    })),
+  setSettingsOpen: (settingsOpen) =>
+    set((state) => ({
+      settingsOpen,
+      mixerOpen: settingsOpen ? false : state.mixerOpen,
+      tuningOpen: settingsOpen ? false : state.tuningOpen,
+    })),
+  setColorThemeId: (colorThemeId) => set({ colorThemeId }),
   setShowChords: (showChords) => set({ showChords }),
   setShowDiagnostics: (showDiagnostics) => set({ showDiagnostics }),
   setDynamicBackgroundEnabled: (dynamicBackgroundEnabled) => set({ dynamicBackgroundEnabled }),

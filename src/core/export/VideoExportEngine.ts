@@ -1,5 +1,10 @@
 import type { MeasureInfo } from '../engine/types';
 import { sampleDifficultyBgColor } from '../music/DifficultyAnalyzer';
+import {
+  DEFAULT_COLOR_THEME_ID,
+  getColorThemeById,
+  type ColorThemeId,
+} from '../visual/colorThemes';
 
 export type ExportAspectRatio = '9:16' | '16:9';
 export type ExportRangeMode = 'full' | 'loop' | 'custom';
@@ -207,6 +212,7 @@ export interface CompositorOptions {
   title: string;
   artist: string;
   trackName: string;
+  colorThemeId?: ColorThemeId;
   difficultyIntensity: number; // 0..1
   /** Optional 0..1 multiplier for smooth intro/outro fades of overlays (tab & title). */
   overlayOpacity?: number;
@@ -226,12 +232,81 @@ export interface CachedExportLayers {
   tabRect: { x: number; y: number; w: number; h: number } | null;
 }
 
+export interface ExportLayoutMetrics {
+  padX: number;
+  rightSafePad: number;
+  topY: number;
+  tabW: number;
+  tabH: number;
+  bottomPad: number;
+  scrimH: number;
+  titleFontSize: number;
+  titleLineH: number;
+  subFontSize: number;
+  subLineH: number;
+  wmFontSize: number;
+  wmPadX: number;
+  wmHeight: number;
+  wmGap: number;
+  wmRadius: number;
+  tabRadius: number;
+}
+
+/**
+ * Single source of truth for export composition geometry, calibrated to real
+ * Instagram Reels / TikTok / Shorts safe zones (and 16:9 YouTube):
+ * - Every dimension is proportional to `width`/`height` so 720p, 1080p, and the
+ *   CSS `cqw` preview match pixel-for-pixel.
+ */
+export function computeExportLayout(
+  width: number,
+  height: number,
+  aspectRatio: ExportAspectRatio,
+): ExportLayoutMetrics {
+  const isVertical = aspectRatio === '9:16';
+  const padX = Math.round(isVertical ? width * 0.065 : width * 0.038);
+  const rightSafePad = Math.round(isVertical ? width * 0.225 : padX);
+  const topY = Math.round(isVertical ? height * 0.125 : height * 0.044);
+  const tabW = width - padX * 2;
+  const tabH = Math.round(isVertical ? height * 0.145 : height * 0.18);
+  const bottomPad = Math.round(isVertical ? height * 0.205 : height * 0.058);
+  const scrimH = Math.round(isVertical ? height * 0.42 : height * 0.28);
+
+  // Typography sized cleanly relative to frame width (matches CSS `cqw` units in preview)
+  const titleFontSize = Math.round(isVertical ? width * 0.042 : width * 0.026);
+  const titleLineH = Math.round(titleFontSize * 1.15);
+  const subFontSize = Math.round(isVertical ? width * 0.0235 : width * 0.0135);
+  const subLineH = Math.round(subFontSize * 1.32);
+  const wmFontSize = Math.round(isVertical ? width * 0.0165 : width * 0.0095);
+
+  return {
+    padX,
+    rightSafePad,
+    topY,
+    tabW,
+    tabH,
+    bottomPad,
+    scrimH,
+    titleFontSize,
+    titleLineH,
+    subFontSize,
+    subLineH,
+    wmFontSize,
+    wmPadX: Math.round(wmFontSize * 1.35),
+    wmHeight: Math.round(wmFontSize * 1.95),
+    wmGap: Math.round(wmFontSize * 0.72),
+    wmRadius: Math.round(wmFontSize * 0.48),
+    tabRadius: Math.round(width * 0.018),
+  };
+}
+
 export function createCachedExportLayers(
   width: number,
   height: number,
   options: Omit<CompositorOptions, 'overlayOpacity' | 'difficultyIntensity'>,
 ): CachedExportLayers {
   const isVertical = options.aspectRatio === '9:16';
+  const layout = computeExportLayout(width, height, options.aspectRatio);
 
   // 1. Pre-render background + vignette once (including any expensive Gaussian blur)
   const bgCanvas = document.createElement('canvas');
@@ -281,18 +356,15 @@ export function createCachedExportLayers(
     }
   }
 
-  // 2. Pre-calculate tab geometry + optional top scrim
-  const padX = isVertical ? 56 : 72;
-  const topY = isVertical ? 112 : 48;
-  const tabW = width - padX * 2;
-  const tabH = isVertical ? 260 : 196;
+  // 2. Pre-calculate calibrated safe-zone tab geometry + optional top scrim
+  const { padX, rightSafePad, topY, tabW, tabH, bottomPad, scrimH } = layout;
   const tabRect = options.tabStyle !== 'off' ? { x: padX, y: topY, w: tabW, h: tabH } : null;
 
   let topScrimCanvas: HTMLCanvasElement | null = null;
   if (tabRect) {
     topScrimCanvas = document.createElement('canvas');
     topScrimCanvas.width = width;
-    topScrimCanvas.height = topY + tabH + 120;
+    topScrimCanvas.height = topY + tabH + Math.round(height * 0.06);
     const tCtx = topScrimCanvas.getContext('2d');
     if (tCtx) {
       if (options.tabStyle === 'minimal') {
@@ -305,94 +377,130 @@ export function createCachedExportLayers(
       } else {
         tCtx.fillStyle = 'rgba(13, 15, 20, 0.86)';
         tCtx.beginPath();
-        tCtx.roundRect(tabRect.x, tabRect.y, tabRect.w, tabRect.h, 22);
+        tCtx.roundRect(tabRect.x, tabRect.y, tabRect.w, tabRect.h, layout.tabRadius);
         tCtx.fill();
         tCtx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
-        tCtx.lineWidth = 2;
+        tCtx.lineWidth = Math.max(1, Math.round(width / 540));
         tCtx.stroke();
       }
     }
   }
 
   // 3. Pre-render bottom scrim, multi-line wrapped bold Title, Artist·Track, and FRETZ 3D badge ONCE
+  //    In 9:16, sits cleanly above the 20.5% Reels/TikTok caption bar and left of the 22.5% right icon rail!
   const overlayCanvas = document.createElement('canvas');
   overlayCanvas.width = width;
   overlayCanvas.height = height;
   const oCtx = overlayCanvas.getContext('2d');
   if (oCtx && (options.showHeader || options.showWatermark)) {
-    const bottomPad = isVertical ? 148 : 66;
-    const scrimH = isVertical ? 520 : 320;
     const bottomScrim = oCtx.createLinearGradient(0, height - scrimH, 0, height);
     bottomScrim.addColorStop(0, 'rgba(4, 5, 8, 0)');
-    bottomScrim.addColorStop(0.5, 'rgba(4, 5, 8, 0.6)');
-    bottomScrim.addColorStop(1, 'rgba(4, 5, 8, 0.92)');
+    bottomScrim.addColorStop(0.45, 'rgba(4, 5, 8, 0.52)');
+    bottomScrim.addColorStop(1, 'rgba(4, 5, 8, 0.88)');
     oCtx.fillStyle = bottomScrim;
     oCtx.fillRect(0, height - scrimH, width, scrimH);
 
-    if (options.showWatermark) {
-      oCtx.save();
-      const label = 'FRETZ 3D';
-      oCtx.font = `700 ${isVertical ? 22 : 18}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-      const metrics = oCtx.measureText(label);
-      const pillW = metrics.width + 32;
-      const pillH = isVertical ? 44 : 36;
-      const pillX = width - padX - pillW;
-      const pillY = height - bottomPad - pillH;
-
-      oCtx.fillStyle = 'rgba(12, 14, 19, 0.72)';
-      oCtx.beginPath();
-      oCtx.roundRect(pillX, pillY, pillW, pillH, 12);
-      oCtx.fill();
-      oCtx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
-      oCtx.lineWidth = 1.5;
-      oCtx.stroke();
-
-      oCtx.fillStyle = 'rgba(248, 250, 252, 0.92)';
-      oCtx.textAlign = 'center';
-      oCtx.textBaseline = 'middle';
-      oCtx.fillText(label, pillX + pillW * 0.5, pillY + pillH * 0.5 + 1);
-      oCtx.restore();
-    }
+    let titleTopY = height - bottomPad;
 
     if (options.showHeader && options.title.trim()) {
-      const watermarkReserve = options.showWatermark ? (isVertical ? 210 : 180) : 0;
-      const maxTitleWidth = Math.max(260, width - padX * 2 - watermarkReserve);
+      const watermarkReserve = !isVertical && options.showWatermark ? Math.round(width * 0.1) : 0;
+      const maxTitleWidth = Math.max(
+        Math.round(width * 0.35),
+        width - padX - rightSafePad - watermarkReserve,
+      );
       const sub = [options.artist.trim(), options.trackName.trim()].filter(Boolean).join(' · ');
 
       oCtx.save();
       oCtx.textAlign = 'left';
       oCtx.textBaseline = 'bottom';
-      oCtx.shadowColor = 'rgba(0, 0, 0, 0.8)';
-      oCtx.shadowBlur = 18;
-      oCtx.shadowOffsetY = 4;
+      oCtx.shadowColor = 'rgba(0, 0, 0, 0.82)';
+      oCtx.shadowBlur = Math.round(layout.titleFontSize * 0.32);
+      oCtx.shadowOffsetY = Math.max(2, Math.round(layout.titleFontSize * 0.07));
 
       const baseY = height - bottomPad;
-      const subFontSize = isVertical ? 30 : 25;
-      const subLineH = isVertical ? 40 : 32;
       let subLines: string[] = [];
 
+      const accentW = Math.max(3, Math.round(layout.titleFontSize * 0.085));
+      const accentGap = Math.round(layout.titleFontSize * 0.34);
+      const textX = padX + accentW + accentGap;
+      const textMaxW = Math.max(Math.round(width * 0.3), maxTitleWidth - accentW - accentGap);
+
       if (sub) {
-        oCtx.fillStyle = 'rgba(226, 232, 240, 0.88)';
-        oCtx.font = `600 ${subFontSize}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
-        subLines = wrapTextLines(oCtx, sub, maxTitleWidth);
+        oCtx.fillStyle = 'rgba(203, 213, 225, 0.92)';
+        oCtx.font = `600 ${layout.subFontSize}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
+        subLines = wrapTextLines(oCtx, sub, textMaxW);
         for (let i = 0; i < subLines.length; i++) {
-          const lineY = baseY - (subLines.length - 1 - i) * subLineH;
-          oCtx.fillText(subLines[i]!, padX, lineY);
+          const lineY = baseY - (subLines.length - 1 - i) * layout.subLineH;
+          oCtx.fillText(subLines[i]!, textX, lineY);
         }
-        oCtx.shadowBlur = 20;
       }
 
-      const subHeight = subLines.length > 0 ? subLines.length * subLineH + 10 : 0;
-      const titleFontSize = isVertical ? 60 : 52;
-      const titleLineH = isVertical ? 68 : 58;
+      const subHeight =
+        subLines.length > 0
+          ? subLines.length * layout.subLineH + Math.round(layout.subFontSize * 0.35)
+          : 0;
       oCtx.fillStyle = 'rgba(255, 255, 255, 0.99)';
-      oCtx.font = `800 ${titleFontSize}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
-      const titleLines = wrapTextLines(oCtx, options.title, maxTitleWidth);
+      oCtx.font = `800 ${layout.titleFontSize}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
+      const titleLines = wrapTextLines(oCtx, options.title, textMaxW);
       const titleBaseY = baseY - subHeight;
       for (let i = 0; i < titleLines.length; i++) {
-        const lineY = titleBaseY - (titleLines.length - 1 - i) * titleLineH;
-        oCtx.fillText(titleLines[i]!, padX, lineY);
+        const lineY = titleBaseY - (titleLines.length - 1 - i) * layout.titleLineH;
+        oCtx.fillText(titleLines[i]!, textX, lineY);
       }
+      titleTopY = titleBaseY - titleLines.length * layout.titleLineH;
+
+      // Signature Fretz editorial vertical accent bar synced with active color theme
+      const theme = getColorThemeById(options.colorThemeId ?? DEFAULT_COLOR_THEME_ID);
+      const barTop = titleTopY + Math.round(layout.titleFontSize * 0.16);
+      const barH = Math.max(
+        layout.titleLineH,
+        baseY - barTop - Math.round(layout.subFontSize * 0.12),
+      );
+      const barGrad = oCtx.createLinearGradient(0, barTop, 0, barTop + barH);
+      barGrad.addColorStop(0, theme.fretted);
+      barGrad.addColorStop(1, theme.editorialEnd);
+      oCtx.shadowColor = theme.fretted;
+      oCtx.shadowBlur = Math.round(layout.titleFontSize * 0.22);
+      oCtx.shadowOffsetY = 0;
+      oCtx.fillStyle = barGrad;
+      oCtx.beginPath();
+      oCtx.roundRect(padX, barTop, accentW, barH, accentW * 0.5);
+      oCtx.fill();
+      oCtx.restore();
+    }
+
+    if (options.showWatermark) {
+      const theme = getColorThemeById(options.colorThemeId ?? DEFAULT_COLOR_THEME_ID);
+      oCtx.save();
+      const label = 'FRETZ // 3D';
+      oCtx.font = `700 ${layout.wmFontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      const metrics = oCtx.measureText(label);
+      const dotSpace = Math.round(layout.wmFontSize * 0.9);
+      const pillW = metrics.width + layout.wmPadX + dotSpace;
+      const pillH = layout.wmHeight;
+      // In 9:16, stack badge cleanly above the title on the left (100% clear of IG/TikTok right icons!)
+      const pillX = isVertical ? padX : width - padX - pillW;
+      const pillY = isVertical ? titleTopY - pillH - layout.wmGap : height - bottomPad - pillH;
+
+      oCtx.fillStyle = 'rgba(12, 10, 14, 0.8)';
+      oCtx.beginPath();
+      oCtx.roundRect(pillX, pillY, pillW, pillH, layout.wmRadius);
+      oCtx.fill();
+      oCtx.strokeStyle = `${theme.fretted}6b`;
+      oCtx.lineWidth = Math.max(1, width / 720);
+      oCtx.stroke();
+
+      // Luminous themed studio dot
+      const dotR = Math.max(2.5, layout.wmFontSize * 0.2);
+      oCtx.fillStyle = theme.fretted;
+      oCtx.beginPath();
+      oCtx.arc(pillX + layout.wmPadX * 0.5 + dotR, pillY + pillH * 0.5, dotR, 0, Math.PI * 2);
+      oCtx.fill();
+
+      oCtx.fillStyle = 'rgba(248, 250, 252, 0.96)';
+      oCtx.textAlign = 'left';
+      oCtx.textBaseline = 'middle';
+      oCtx.fillText(label, pillX + layout.wmPadX * 0.5 + dotSpace, pillY + pillH * 0.5 + 1);
       oCtx.restore();
     }
   }
@@ -550,9 +658,9 @@ export function drawCompositedStudioFrame(
     ctx.fillRect(0, 0, width, height);
   }
 
-  // 4. Optional 2D Scrolling Tablature at the top safe zone
-  const padX = isVertical ? 56 : 72;
-  const topY = isVertical ? 112 : 48;
+  // 4. Optional 2D Scrolling Tablature at the calibrated top safe zone
+  const layout = computeExportLayout(width, height, options.aspectRatio);
+  const { padX, rightSafePad, topY, tabW, tabH, bottomPad, scrimH } = layout;
   const overlayAlpha = Math.max(0, Math.min(1, options.overlayOpacity ?? 1));
 
   if (
@@ -562,23 +670,20 @@ export function drawCompositedStudioFrame(
     tabCanvas.width > 0 &&
     tabCanvas.height > 0
   ) {
-    const tabW = width - padX * 2;
-    const tabH = isVertical ? 260 : 196;
-
     ctx.save();
     ctx.globalAlpha = overlayAlpha;
     if (options.tabStyle === 'minimal') {
-      // Soft top scrim so floating transparent notes pop cleanly (social Reels/Shorts aesthetic)
-      const topScrim = ctx.createLinearGradient(0, 0, 0, topY + tabH + 120);
+      const scrimEnd = topY + tabH + Math.round(height * 0.06);
+      const topScrim = ctx.createLinearGradient(0, 0, 0, scrimEnd);
       topScrim.addColorStop(0, 'rgba(6, 7, 11, 0.78)');
       topScrim.addColorStop(0.75, 'rgba(6, 7, 11, 0.3)');
       topScrim.addColorStop(1, 'rgba(6, 7, 11, 0)');
       ctx.fillStyle = topScrim;
-      ctx.fillRect(0, 0, width, topY + tabH + 120);
+      ctx.fillRect(0, 0, width, scrimEnd);
 
       ctx.drawImage(tabCanvas, padX, topY, tabW, tabH);
     } else {
-      const radius = 22;
+      const radius = layout.tabRadius;
       ctx.save();
       ctx.beginPath();
       ctx.roundRect(padX, topY, tabW, tabH, radius);
@@ -589,7 +694,7 @@ export function drawCompositedStudioFrame(
       ctx.restore();
 
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = Math.max(1, Math.round(width / 540));
       ctx.beginPath();
       ctx.roundRect(padX, topY, tabW, tabH, radius);
       ctx.stroke();
@@ -597,82 +702,85 @@ export function drawCompositedStudioFrame(
     ctx.restore();
   }
 
-  // 5. Bottom gradient scrim + large RRSS-ready Song Title (bottom-left, multi-line wrap) & Badge (bottom-right)
-  const bottomPad = isVertical ? 148 : 66;
+  // 5. Bottom gradient scrim + calibrated RRSS Song Title & FRETZ 3D Badge
   if (overlayAlpha > 0.01 && (options.showHeader || options.showWatermark)) {
-    const scrimH = isVertical ? 520 : 320;
     ctx.save();
     ctx.globalAlpha = overlayAlpha;
     const bottomScrim = ctx.createLinearGradient(0, height - scrimH, 0, height);
     bottomScrim.addColorStop(0, 'rgba(4, 5, 8, 0)');
-    bottomScrim.addColorStop(0.5, 'rgba(4, 5, 8, 0.6)');
-    bottomScrim.addColorStop(1, 'rgba(4, 5, 8, 0.92)');
+    bottomScrim.addColorStop(0.45, 'rgba(4, 5, 8, 0.52)');
+    bottomScrim.addColorStop(1, 'rgba(4, 5, 8, 0.88)');
     ctx.fillStyle = bottomScrim;
     ctx.fillRect(0, height - scrimH, width, scrimH);
+
+    let titleTopY = height - bottomPad;
+
+    if (options.showHeader && options.title.trim()) {
+      const watermarkReserve = !isVertical && options.showWatermark ? Math.round(width * 0.1) : 0;
+      const maxTitleWidth = Math.max(
+        Math.round(width * 0.35),
+        width - padX - rightSafePad - watermarkReserve,
+      );
+      const sub = [options.artist.trim(), options.trackName.trim()].filter(Boolean).join(' · ');
+
+      ctx.save();
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'bottom';
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.82)';
+      ctx.shadowBlur = Math.round(layout.titleFontSize * 0.32);
+      ctx.shadowOffsetY = Math.max(2, Math.round(layout.titleFontSize * 0.07));
+
+      const baseY = height - bottomPad;
+      let subLines: string[] = [];
+
+      if (sub) {
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.9)';
+        ctx.font = `600 ${layout.subFontSize}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
+        subLines = wrapTextLines(ctx, sub, maxTitleWidth);
+        for (let i = 0; i < subLines.length; i++) {
+          const lineY = baseY - (subLines.length - 1 - i) * layout.subLineH;
+          ctx.fillText(subLines[i]!, padX, lineY);
+        }
+      }
+
+      const subHeight =
+        subLines.length > 0
+          ? subLines.length * layout.subLineH + Math.round(layout.subFontSize * 0.35)
+          : 0;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.99)';
+      ctx.font = `800 ${layout.titleFontSize}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
+      const titleLines = wrapTextLines(ctx, options.title, maxTitleWidth);
+      const titleBaseY = baseY - subHeight;
+      for (let i = 0; i < titleLines.length; i++) {
+        const lineY = titleBaseY - (titleLines.length - 1 - i) * layout.titleLineH;
+        ctx.fillText(titleLines[i]!, padX, lineY);
+      }
+      titleTopY = titleBaseY - titleLines.length * layout.titleLineH;
+      ctx.restore();
+    }
 
     if (options.showWatermark) {
       ctx.save();
       const label = 'FRETZ 3D';
-      ctx.font = `700 ${isVertical ? 22 : 18}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      ctx.font = `700 ${layout.wmFontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
       const metrics = ctx.measureText(label);
-      const pillW = metrics.width + 32;
-      const pillH = isVertical ? 44 : 36;
-      const pillX = width - padX - pillW;
-      const pillY = height - bottomPad - pillH;
+      const pillW = metrics.width + layout.wmPadX;
+      const pillH = layout.wmHeight;
+      const pillX = isVertical ? padX : width - padX - pillW;
+      const pillY = isVertical ? titleTopY - pillH - layout.wmGap : height - bottomPad - pillH;
 
       ctx.fillStyle = 'rgba(12, 14, 19, 0.72)';
       ctx.beginPath();
-      ctx.roundRect(pillX, pillY, pillW, pillH, 12);
+      ctx.roundRect(pillX, pillY, pillW, pillH, layout.wmRadius);
       ctx.fill();
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = Math.max(1, width / 720);
       ctx.stroke();
 
       ctx.fillStyle = 'rgba(248, 250, 252, 0.92)';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(label, pillX + pillW * 0.5, pillY + pillH * 0.5 + 1);
-      ctx.restore();
-    }
-
-    if (options.showHeader && options.title.trim()) {
-      const watermarkReserve = options.showWatermark ? (isVertical ? 210 : 180) : 0;
-      const maxTitleWidth = Math.max(260, width - padX * 2 - watermarkReserve);
-      const sub = [options.artist.trim(), options.trackName.trim()].filter(Boolean).join(' · ');
-
-      ctx.save();
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'bottom';
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.8)';
-      ctx.shadowBlur = 18;
-      ctx.shadowOffsetY = 4;
-
-      const baseY = height - bottomPad;
-      const subFontSize = isVertical ? 30 : 25;
-      const subLineH = isVertical ? 40 : 32;
-
-      if (sub) {
-        ctx.fillStyle = 'rgba(226, 232, 240, 0.88)';
-        ctx.font = `600 ${subFontSize}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
-        const subLines = wrapTextLines(ctx, sub, maxTitleWidth);
-        for (let i = 0; i < subLines.length; i++) {
-          const lineY = baseY - (subLines.length - 1 - i) * subLineH;
-          ctx.fillText(subLines[i]!, padX, lineY);
-        }
-        ctx.shadowBlur = 20;
-      }
-
-      const subHeight = sub ? wrapTextLines(ctx, sub, maxTitleWidth).length * subLineH + 10 : 0;
-      const titleFontSize = isVertical ? 60 : 52;
-      const titleLineH = isVertical ? 68 : 58;
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.99)';
-      ctx.font = `800 ${titleFontSize}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
-      const titleLines = wrapTextLines(ctx, options.title, maxTitleWidth);
-      const titleBaseY = baseY - subHeight;
-      for (let i = 0; i < titleLines.length; i++) {
-        const lineY = titleBaseY - (titleLines.length - 1 - i) * titleLineH;
-        ctx.fillText(titleLines[i]!, padX, lineY);
-      }
       ctx.restore();
     }
     ctx.restore();

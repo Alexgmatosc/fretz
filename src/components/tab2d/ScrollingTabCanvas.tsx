@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObjec
 import type { MeasureInfo, NoteEvent } from '../../core/engine/types';
 import { findMeasureAtMs } from '../../core/engine/PlaybackClock';
 import { getStringLabels } from '../../core/music/TuningHelper';
+import type { ColorTheme } from '../../core/visual/colorThemes';
 import { subscribeFrame, wakeFrameScheduler } from '../../store/frameScheduler';
 import { getInterpolatedCurrentMs, playbackRef } from '../../store/playbackRef';
 import { useAppStore } from '../../store/useAppStore';
@@ -60,11 +61,12 @@ function formatBendLabel(quarterTones: number): string {
   return `${(quarterTones / 4).toFixed(1)}`;
 }
 
-function getUnifiedNoteColor(note: NoteEvent, displayFret = note.fret): string {
-  if (note.isMuted) return '#fb7185'; // Vibrant rose dead note (X)
-  if (note.isHarmonic) return '#38bdf8'; // Crisp sky-cyan harmonic (<>)
-  if (displayFret === 0) return '#ef4444'; // Matches 3D open-string red (including capo-open 0)!
-  return '#fbbf24'; // Rich golden-amber fretted note
+function getUnifiedNoteColor(note: NoteEvent, theme: ColorTheme, displayFret = note.fret): string {
+  if (note.isMuted) return theme.muted;
+  if (note.isHarmonic) return theme.harmonic;
+  if (note.isBend) return theme.bend;
+  if (displayFret === 0) return theme.openString;
+  return theme.fretted;
 }
 
 function formatShortTime(ms: number): string {
@@ -382,7 +384,7 @@ export function ScrollingTabCanvas({
     observer.observe(container);
 
     const drawFrame = (currentMs: number, isPlaying: boolean) => {
-      const { trackNotes, measures } = playbackRef;
+      const { trackNotes, measures, colorTheme: theme } = playbackRef;
 
       const playheadX = Math.max(LEFT_RAIL_WIDTH + 64, width * PLAYHEAD_RATIO);
       const usableHeight = Math.max(60, height - topPad - bottomPad);
@@ -454,17 +456,38 @@ export function ScrollingTabCanvas({
         ctx.fillText(String(m.index + 1), x + 5, 5);
       }
 
-      // 3. Playhead vertical guide
-      ctx.strokeStyle = isPlaying ? 'rgba(253, 224, 71, 0.9)' : 'rgba(148, 163, 184, 0.5)';
+      // 3. Playhead vertical themed laser guide + subtle left sweep trail
+      if (isPlaying) {
+        const sweepGrad = ctx.createLinearGradient(playheadX - 38, 0, playheadX, 0);
+        sweepGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+        sweepGrad.addColorStop(1, `${theme.fretted}26`);
+        ctx.fillStyle = sweepGrad;
+        ctx.fillRect(Math.max(LEFT_RAIL_WIDTH, playheadX - 38), 10, 38, height - 20);
+      }
+
+      ctx.strokeStyle = isPlaying ? theme.fretted : 'rgba(148, 163, 184, 0.48)';
       ctx.lineWidth = isPlaying ? 2 : 1.5;
       ctx.beginPath();
       ctx.moveTo(playheadX, 12);
       ctx.lineTo(playheadX, height - 10);
       ctx.stroke();
 
-      ctx.fillStyle = isPlaying ? '#fde047' : '#64748b';
-      ctx.fillRect(playheadX - 3, 4, 6, 8);
-      ctx.fillRect(playheadX - 3, height - 12, 6, 8);
+      ctx.fillStyle = isPlaying ? theme.fretted : '#64748b';
+      ctx.beginPath();
+      ctx.moveTo(playheadX, 3);
+      ctx.lineTo(playheadX + 4.5, 8);
+      ctx.lineTo(playheadX, 13);
+      ctx.lineTo(playheadX - 4.5, 8);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(playheadX, height - 13);
+      ctx.lineTo(playheadX + 4.5, height - 8);
+      ctx.lineTo(playheadX, height - 3);
+      ctx.lineTo(playheadX - 4.5, height - 8);
+      ctx.closePath();
+      ctx.fill();
 
       // 4. First pass: draw technique connectors (H/P slur arcs & Slides) behind note pills
       const firstNoteIdx = findFirstNoteIndex(trackNotes, visibleStartMs - 1500);
@@ -485,19 +508,19 @@ export function ScrollingTabCanvas({
         if ((prev && prev.note.isHammerOn) || (prev && prev.note.isPullOff)) {
           const midX = (prev.x + x) * 0.5;
           const arcY = y - 16;
-          ctx.strokeStyle = '#38bdf8';
+          ctx.strokeStyle = theme.legato;
           ctx.lineWidth = 1.5;
           ctx.beginPath();
           ctx.moveTo(prev.x, y - 9);
           ctx.quadraticCurveTo(midX, arcY - 6, x, y - 9);
           ctx.stroke();
 
-          ctx.fillStyle = '#38bdf8';
+          ctx.fillStyle = theme.legato;
           ctx.font = '700 9px ui-monospace, SFMono-Regular, Menlo, monospace';
           ctx.fillText(prev.note.isHammerOn ? 'H' : 'P', midX, arcY - 4);
         } else if (prev && prev.note.isSlide) {
           const rising = note.fret >= prev.note.fret;
-          ctx.strokeStyle = '#fb923c';
+          ctx.strokeStyle = theme.slide;
           ctx.lineWidth = 1.6;
           ctx.beginPath();
           ctx.moveTo(prev.x + 11, rising ? y + 5 : y - 5);
@@ -523,7 +546,7 @@ export function ScrollingTabCanvas({
         const isPast = noteEndMs < currentMs;
         const activeCapo = capoRef.current;
         const displayFret = activeCapo > 0 ? Math.max(0, note.fret - activeCapo) : note.fret;
-        const color = getUnifiedNoteColor(note, displayFret);
+        const color = getUnifiedNoteColor(note, theme, displayFret);
 
         let alpha = 1;
         if (isPast) {
@@ -534,12 +557,16 @@ export function ScrollingTabCanvas({
           alpha = 0.14 + pastRatio * 0.3;
         }
 
-        // Sustain trail bar
+        // Sustain trail bar with smooth fading linear gradient (more depth than a flat bar)
         if (durationPx > 24 && !note.isMuted) {
-          ctx.globalAlpha = isActive ? 0.45 : isPast ? alpha * 0.4 : 0.22;
-          ctx.fillStyle = color;
+          const trailW = Math.max(0, durationPx - 12);
+          const trailGrad = ctx.createLinearGradient(x + 8, y, x + 8 + trailW, y);
+          trailGrad.addColorStop(0, color);
+          trailGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          ctx.globalAlpha = isActive ? 0.52 : isPast ? alpha * 0.35 : 0.26;
+          ctx.fillStyle = trailGrad;
           ctx.beginPath();
-          ctx.roundRect(x + 8, y - 3, Math.max(0, durationPx - 12), 6, 3);
+          ctx.roundRect(x + 8, y - 2.5, trailW, 5, 2.5);
           ctx.fill();
         }
 
@@ -617,7 +644,7 @@ export function ScrollingTabCanvas({
           ctx.fillText('PM', x, Math.max(10, y - 15));
         }
 
-        // Note pill / cutout with layered translucent halo glow (zero `ctx.shadowBlur` cost!)
+        // Note pill with tactile attack pop + expanding impact bloom on playhead strike
         const displayLabel = note.isMuted
           ? 'X'
           : note.isHarmonic
@@ -625,21 +652,46 @@ export function ScrollingTabCanvas({
             : note.isGhost
               ? `(${displayFret})`
               : String(displayFret);
-        const pillW = Math.max(21, displayLabel.length * 8 + 9);
-        const pillH = 19;
+        const attackAgeMs = isActive ? Math.max(0, currentMs - note.startMs) : 999;
+        const popScale =
+          isActive && attackAgeMs < 130
+            ? 1 + Math.sin((attackAgeMs / 130) * Math.PI) * 0.14
+            : isActive
+              ? 1.04
+              : 1;
+        const pillW = Math.max(22, displayLabel.length * 8 + 10) * popScale;
+        const pillH = 20 * popScale;
         const pillX = x - pillW * 0.5;
         const pillY = y - pillH * 0.5;
 
         if (isActive) {
+          // Crisp expanding impact bloom in the first 180ms of attack
+          if (attackAgeMs < 180) {
+            const bloomT = attackAgeMs / 180;
+            const bloomExpand = (1 - Math.pow(1 - bloomT, 3)) * 10;
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 1.6;
+            ctx.globalAlpha = alpha * (1 - bloomT) * 0.72;
+            ctx.beginPath();
+            ctx.roundRect(
+              pillX - bloomExpand,
+              pillY - bloomExpand * 0.75,
+              pillW + bloomExpand * 2,
+              pillH + bloomExpand * 1.5,
+              7 + bloomExpand * 0.4,
+            );
+            ctx.stroke();
+          }
+
           ctx.fillStyle = color;
-          ctx.globalAlpha = alpha * (transparent ? 0.22 : 0.16);
+          ctx.globalAlpha = alpha * (transparent ? 0.2 : 0.15);
           ctx.beginPath();
-          ctx.roundRect(pillX - 4.5, pillY - 4.5, pillW + 9, pillH + 9, 9.5);
+          ctx.roundRect(pillX - 4.5, pillY - 4.5, pillW + 9, pillH + 9, 8);
           ctx.fill();
 
           ctx.globalAlpha = alpha * (transparent ? 0.42 : 0.32);
           ctx.beginPath();
-          ctx.roundRect(pillX - 2, pillY - 2, pillW + 4, pillH + 4, 7.5);
+          ctx.roundRect(pillX - 2, pillY - 2, pillW + 4, pillH + 4, 6.5);
           ctx.fill();
         }
 
@@ -647,22 +699,28 @@ export function ScrollingTabCanvas({
         ctx.fillStyle = isActive
           ? color
           : transparent
-            ? 'rgba(10, 12, 20, 0.82)'
-            : 'rgba(11, 15, 25, 0.94)';
+            ? 'rgba(8, 12, 20, 0.84)'
+            : 'rgba(10, 14, 24, 0.95)';
         ctx.beginPath();
-        ctx.roundRect(pillX, pillY, pillW, pillH, 6);
+        ctx.roundRect(pillX, pillY, pillW, pillH, 4.5);
         ctx.fill();
 
         if (!isActive) {
-          ctx.strokeStyle = note.isGhost ? 'rgba(148,163,184,0.65)' : color;
-          ctx.lineWidth = transparent ? 1.6 : 1.35;
+          ctx.strokeStyle = note.isGhost ? 'rgba(148,163,184,0.55)' : 'rgba(255,255,255,0.16)';
+          ctx.lineWidth = 1.1;
           ctx.stroke();
+
+          // Signature Fretz colored bottom accent bar on upcoming pills for crisp visual hierarchy
+          ctx.fillStyle = note.isGhost ? 'rgba(148,163,184,0.5)' : color;
+          ctx.fillRect(pillX + 3.5, pillY + pillH - 2.3, pillW - 7, 2);
         }
 
         ctx.fillStyle = isActive
-          ? displayFret === 0 || note.isMuted
-            ? '#ffffff'
-            : '#09090b'
+          ? note.isBend && !note.isMuted && !note.isHarmonic
+            ? theme.bendText
+            : displayFret === 0 || note.isMuted || note.isHarmonic
+              ? '#ffffff'
+              : theme.frettedText
           : '#f8fafc';
         ctx.font = isActive
           ? '800 12px ui-monospace, SFMono-Regular, Menlo, monospace'

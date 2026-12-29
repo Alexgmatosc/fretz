@@ -16,14 +16,14 @@ const TOTAL_TRAIL_INSTANCES = MAX_ORBS * TRAIL_SEGMENTS;
 const CHORD_GROUP_MS = 28; // Notes within 28ms belong to the same rhythmic attack
 const MAX_LEAP_WINDOW_MS = 380; // Launch arc cleanly ~380ms before the next beat
 
-// Shared module-level geometries & immutable materials (zero per-slot geometry duplication)
+// Smooth spherical luminous comet heads + sleek tapered tail (zero per-slot geometry duplication)
 const ORB_CORE_GEO = new THREE.SphereGeometry(0.105, 16, 16);
-const ORB_HALO_GEO = new THREE.SphereGeometry(0.175, 16, 16);
-const TRAIL_SEG_GEO = new THREE.SphereGeometry(0.095, 8, 8);
+const ORB_HALO_GEO = new THREE.SphereGeometry(0.18, 16, 16);
+const TRAIL_SEG_GEO = new THREE.SphereGeometry(0.092, 10, 10);
 
 const ORB_CORE_MAT = new THREE.MeshBasicMaterial({ color: '#ffffff' });
 const ORB_HALO_MAT = new THREE.MeshBasicMaterial({
-  color: '#fde68a',
+  color: '#fb7185',
   transparent: true,
   opacity: 0.48,
   depthWrite: false,
@@ -36,9 +36,9 @@ const TRAIL_INSTANCED_MAT = new THREE.MeshBasicMaterial({
   depthWrite: false,
 });
 
-const COLOR_LEGATO = new THREE.Color('#7dd3fc');
-const COLOR_SLIDE = new THREE.Color('#fb923c');
-const COLOR_LEAP = new THREE.Color('#fef08a');
+const COLOR_LEGATO = new THREE.Color('#38bdf8');
+const COLOR_SLIDE = new THREE.Color('#a855f7');
+const COLOR_LEAP = new THREE.Color('#fb7185');
 const ZERO_MATRIX = new THREE.Matrix4().makeScale(0, 0, 0);
 
 interface BeatCluster {
@@ -119,12 +119,15 @@ function sampleParabolicArc(
   baseY: number,
   out: THREE.Vector3,
 ): void {
-  // Smooth cubic ease for natural magnetic flight or flush fretboard slide
+  // Natural ease-in-out quadratic horizontal flight synced with a buoyant gravity arc
+  // (smooth launch impulse -> hang-time apex -> clean parabolic landing, never stalls vertically)
   const clamped = Math.max(0, Math.min(1, t));
   const ease = clamped < 0.5 ? 2 * clamped * clamped : 1 - Math.pow(-2 * clamped + 2, 2) / 2;
   const x = ax + (bx - ax) * ease;
   const z = az + (bz - az) * ease;
-  const y = baseY + Math.sin(clamped * Math.PI) * arcHeight;
+  const arcSin = Math.sin(clamped * Math.PI);
+  const buoyantArc = arcSin > 0 ? Math.pow(arcSin, 0.86) : 0;
+  const y = baseY + buoyantArc * arcHeight;
   out.set(x, y, z);
 }
 
@@ -155,6 +158,7 @@ export function LeapingCometOrbs({ stringCount, capoFret = 0 }: LeapingCometOrbs
   const scratchQuat = useRef(new THREE.Quaternion());
   const scratchMat4 = useRef(new THREE.Matrix4());
   const scratchColor = useRef(new THREE.Color());
+  const lastHaloThemeId = useRef('');
 
   // Initialize all 56 trail instances as hidden (zero-scaled) once on mount
   useEffect(() => {
@@ -170,9 +174,16 @@ export function LeapingCometOrbs({ stringCount, capoFret = 0 }: LeapingCometOrbs
   }, []);
 
   useFrame((state) => {
-    const { trackNotes } = playbackRef;
+    const { trackNotes, colorTheme: theme } = playbackRef;
+    if (lastHaloThemeId.current !== theme.id) {
+      lastHaloThemeId.current = theme.id;
+      ORB_HALO_MAT.color.set(theme.cometHalo);
+      COLOR_LEGATO.set(theme.legato);
+      COLOR_SLIDE.set(theme.slide);
+      COLOR_LEAP.set(theme.cometLeap);
+    }
     const currentMs = getInterpolatedCurrentMs();
-    const elapsed = state.clock.elapsedTime;
+    const elapsed = playbackRef.exportElapsedSec ?? state.clock.elapsedTime;
     const trailMesh = trailInstancedRef.current;
     const activeFlags = trailActiveFlags.current;
     let matrixDirty = false;
@@ -344,7 +355,12 @@ export function LeapingCometOrbs({ stringCount, capoFret = 0 }: LeapingCometOrbs
       sampleParabolicArc(fromX, fromZ, toX, toZ, leapT, arcHeight, baseY, scratchPos.current);
       head.visible = true;
       head.position.copy(scratchPos.current);
-      head.scale.setScalar(isSlideTransition ? 1.12 : 1.05);
+      // Subtle squash & stretch principle: slight vertical stretch mid-arc, cushioned bounce at landing
+      const midArcStretch = Math.sin(leapT * Math.PI);
+      const baseS = isSlideTransition ? 1.12 : 1.04;
+      const squashY = isSlideTransition ? 1.0 : 0.88 + midArcStretch * 0.28;
+      const squashXZ = isSlideTransition ? 1.0 : 1.08 - midArcStretch * 0.12;
+      head.scale.set(baseS * squashXZ, baseS * squashY, baseS * squashXZ);
 
       if (trailMesh) {
         const base = o * TRAIL_SEGMENTS;

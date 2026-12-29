@@ -1,6 +1,11 @@
 import type { MeasureInfo, NoteEvent, PlaybackStateSnapshot } from '../core/engine/types';
 import { analyzeTrackDifficulty } from '../core/music/DifficultyAnalyzer';
 import type { PercussionHit } from '../core/music/PercussionAnalyzer';
+import {
+  DEFAULT_COLOR_THEME_ID,
+  getColorThemeById,
+  type ColorTheme,
+} from '../core/visual/colorThemes';
 
 export interface HighFreqPlaybackState extends PlaybackStateSnapshot {
   playbackSpeed: number;
@@ -8,6 +13,7 @@ export interface HighFreqPlaybackState extends PlaybackStateSnapshot {
   measureDifficulty: number[];
   percussionHits: PercussionHit[];
   dynamicBackgroundEnabled: boolean;
+  colorTheme: ColorTheme;
   /** Non-null during offline frame-by-frame MP4 rendering for exact deterministic sync. */
   exportTimeMs: number | null;
   exportElapsedSec: number | null;
@@ -38,6 +44,7 @@ export const playbackRef: HighFreqPlaybackState = {
   measureDifficulty: [],
   percussionHits: [],
   dynamicBackgroundEnabled: true,
+  colorTheme: getColorThemeById(DEFAULT_COLOR_THEME_ID),
   exportTimeMs: null,
   exportElapsedSec: null,
 };

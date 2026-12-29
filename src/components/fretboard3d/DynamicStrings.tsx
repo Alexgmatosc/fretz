@@ -20,8 +20,7 @@ interface DynamicStringsProps {
 
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
 const STRING_Y = 0.082;
-const OPEN_STRING_RED = '#ef4444';
-const OPEN_STRING_CORE = '#fee2e2';
+const OPEN_STRING_RED = '#10b981';
 
 /**
  * Positions a unit-height (length = 1) vertical cylinder mesh so it spans cleanly
@@ -108,9 +107,9 @@ export function DynamicStrings({ stringCount, preset, capoFret = 0 }: DynamicStr
   );
 
   useFrame((state) => {
-    const { activeNotes, upcomingNotes, lookAheadMs } = playbackRef;
+    const { activeNotes, upcomingNotes, lookAheadMs, colorTheme: theme } = playbackRef;
     const currentMs = getInterpolatedCurrentMs();
-    const elapsed = state.clock.elapsedTime;
+    const elapsed = playbackRef.exportElapsedSec ?? state.clock.elapsedTime;
     const openLookAheadMs = Math.min(450, Math.max(250, lookAheadMs || 400));
     const activeCapo = capoFretRef.current;
     const capoX = activeCapo > 0 ? getFretCenterX(activeCapo) : 0;
@@ -165,7 +164,7 @@ export function DynamicStrings({ stringCount, preset, capoFret = 0 }: DynamicStr
           const timeUntilMs = Math.max(0, upcomingOpen.startMs - currentMs);
           const progress = Math.max(0, Math.min(1, 1 - timeUntilMs / openLookAheadMs));
           const eased = progress * progress;
-          const preGlowColor = upcomingOpen.isHarmonic ? '#67e8f9' : OPEN_STRING_RED;
+          const preGlowColor = upcomingOpen.isHarmonic ? theme.harmonic : theme.openString;
 
           if (activeCapo > 0) {
             const capoZ = getStringZ(s, count, capoX);
@@ -304,17 +303,13 @@ export function DynamicStrings({ stringCount, preset, capoFret = 0 }: DynamicStr
           scratchQuat.current,
         );
 
-        const openColor = activeNote.isHarmonic
-          ? '#67e8f9'
-          : activeNote.isPalmMute
-            ? '#f87171'
-            : OPEN_STRING_RED;
+        const openColor = activeNote.isHarmonic ? theme.harmonic : theme.openString;
 
-        upperMat.color.set(OPEN_STRING_CORE);
+        upperMat.color.set(theme.openStringCore);
         upperMat.emissive.set(openColor);
         upperMat.emissiveIntensity = 1.95;
 
-        lowerMat.color.set(OPEN_STRING_CORE);
+        lowerMat.color.set(theme.openStringCore);
         lowerMat.emissive.set(openColor);
         lowerMat.emissiveIntensity = 1.95;
 
@@ -398,16 +393,18 @@ export function DynamicStrings({ stringCount, preset, capoFret = 0 }: DynamicStr
       );
 
       const glowColor = activeNote.isMuted
-        ? '#f43f5e'
+        ? theme.muted
         : activeNote.isHarmonic
-          ? '#67e8f9'
+          ? theme.harmonic
           : activeNote.isPalmMute
-            ? '#818cf8'
+            ? theme.palmMute
             : activeNote.isBend
-              ? '#f97316'
-              : '#f59e0b';
+              ? theme.bend
+              : activeNote.isSlide
+                ? theme.slide
+                : theme.fretted;
 
-      lowerMat.color.set('#fff7ed');
+      lowerMat.color.set(theme.stringCore);
       lowerMat.emissive.set(glowColor);
       lowerMat.emissiveIntensity = 1.9;
 

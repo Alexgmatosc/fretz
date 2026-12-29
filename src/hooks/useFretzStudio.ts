@@ -23,6 +23,7 @@ import {
   remapNotesToTuning,
   suggestOptimalCapo,
 } from '../core/music/TuningRemapper';
+import { getColorThemeById, type ColorThemeId } from '../core/visual/colorThemes';
 import { extractPercussionHits } from '../core/music/PercussionAnalyzer';
 import {
   buildSongId,
@@ -114,6 +115,11 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
       if (typeof prefs.dynamicBackgroundEnabled === 'boolean') {
         playbackRef.dynamicBackgroundEnabled = prefs.dynamicBackgroundEnabled;
         useAppStore.getState().setDynamicBackgroundEnabled(prefs.dynamicBackgroundEnabled);
+      }
+      if (prefs.colorThemeId) {
+        const theme = getColorThemeById(prefs.colorThemeId);
+        playbackRef.colorTheme = theme;
+        useAppStore.getState().setColorThemeId(theme.id);
       }
       setSongHistory(history);
     })();
@@ -333,6 +339,23 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const handleColorThemeChange = useCallback((themeId: ColorThemeId) => {
+    const theme = getColorThemeById(themeId);
+    playbackRef.colorTheme = theme;
+    playbackRef.lastUpdatedAt = performance.now();
+    useAppStore.getState().setColorThemeId(theme.id);
+    wakeFrameScheduler(450);
+    void saveUserPreferences({ colorThemeId: theme.id });
+  }, []);
+
+  const handleToggleDynamicBackground = useCallback((enabled: boolean) => {
+    playbackRef.dynamicBackgroundEnabled = enabled;
+    playbackRef.lastUpdatedAt = performance.now();
+    useAppStore.getState().setDynamicBackgroundEnabled(enabled);
+    wakeFrameScheduler(450);
+    void saveUserPreferences({ dynamicBackgroundEnabled: enabled });
   }, []);
 
   const handleTogglePracticeMode = useCallback(() => {
@@ -1027,6 +1050,8 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     handleInstrumentModelChange,
     handleCameraPresetChange,
     handleTargetFpsChange,
+    handleColorThemeChange,
+    handleToggleDynamicBackground,
     handleTogglePracticeMode,
     handleToggleUiHidden,
     handleSelectBuiltInSoundFont,

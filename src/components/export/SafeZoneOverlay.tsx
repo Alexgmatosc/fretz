@@ -1,4 +1,4 @@
-import { Heart, MessageCircle, Send } from 'lucide-react';
+import { Bookmark, Disc3, Heart, MessageCircle, Repeat2, Send } from 'lucide-react';
 import { SAFE_ZONE_SPECS, type SafeZonePresetId } from './safeZoneSpecs';
 
 interface SafeZoneOverlayProps {
@@ -8,7 +8,7 @@ interface SafeZoneOverlayProps {
 /**
  * Builds an SVG path in a 1080×1920 coordinate system representing the
  * rounded L-notched organic safe zone (leaving the top bar, bottom caption strip,
- * and lower-right Like/Comment/Share icon column clearly shaded).
+ * and lower-right Like/Comment/Repost/Share/Save icon column clearly shaded).
  */
 function buildNotchedSafePath(spec: (typeof SAFE_ZONE_SPECS)[Exclude<SafeZonePresetId, 'off'>]) {
   const W = 1080;
@@ -19,7 +19,7 @@ function buildNotchedSafePath(spec: (typeof SAFE_ZONE_SPECS)[Exclude<SafeZonePre
   const yT = (spec.topPct / 100) * H;
   const yB = H - (spec.bottomPct / 100) * H;
   const yNotch = (spec.notchStartYPct / 100) * H;
-  const r = 36;
+  const r = 32;
 
   return [
     `M ${xL + r} ${yT}`,
@@ -40,7 +40,8 @@ function buildNotchedSafePath(spec: (typeof SAFE_ZONE_SPECS)[Exclude<SafeZonePre
 }
 
 /**
- * Preview-only guide overlay showing realistic organic platform UI zones.
+ * Preview-only guide overlay showing realistic calibrated organic platform UI zones.
+ * Uses container-relative `cqw` sizing so icons and labels stay crisp at any preview scale.
  * Never rendered onto the exported video compositor canvas.
  */
 export function SafeZoneOverlay({ preset }: SafeZoneOverlayProps) {
@@ -49,9 +50,6 @@ export function SafeZoneOverlay({ preset }: SafeZoneOverlayProps) {
   const spec = SAFE_ZONE_SPECS[preset];
   const innerPath = buildNotchedSafePath(spec);
   const outerAndInnerPath = `M 0 0 H 1080 V 1920 H 0 Z ${innerPath}`;
-  const iconCenterRightPct = spec.notchWidthPct * 0.5;
-  const iconAreaTopPct = spec.notchStartYPct + 2.5;
-  const iconAreaHeightPct = 100 - spec.bottomPct - spec.notchStartYPct - 5;
 
   return (
     <div
@@ -64,63 +62,99 @@ export function SafeZoneOverlay({ preset }: SafeZoneOverlayProps) {
         preserveAspectRatio="none"
         className="absolute inset-0 h-full w-full"
       >
-        <path d={outerAndInnerPath} fill="rgba(4, 6, 10, 0.58)" fillRule="evenodd" />
+        <path d={outerAndInnerPath} fill="rgba(4, 6, 10, 0.44)" fillRule="evenodd" />
         <path
           d={innerPath}
           fill="none"
           stroke="rgba(74, 222, 128, 0.85)"
-          strokeWidth="5"
+          strokeWidth="3.5"
           strokeLinejoin="round"
         />
       </svg>
 
-      {/* Top label */}
+      {/* Top platform header bar guide */}
       <div
-        className="absolute inset-x-0 top-0 flex items-center justify-center"
+        className="absolute inset-x-0 top-0 flex items-end justify-center pb-[1.6cqw]"
         style={{ height: `${spec.topPct}%` }}
       >
-        <span className="rounded bg-black/65 px-2 py-0.5 font-mono text-[8px] font-semibold tracking-wider text-emerald-300/95 uppercase">
-          {spec.label} Safe Zone · Top {spec.topPx}px
+        <span
+          className="rounded bg-black/70 font-mono font-semibold tracking-wider text-emerald-300/95 uppercase"
+          style={{ fontSize: '2.1cqw', padding: '0.5cqw 1.5cqw' }}
+        >
+          {spec.label} Safe · Top {spec.topPx}px
         </span>
       </div>
 
-      {/* Right-hand engagement icon silhouettes inside the lower-right notch */}
+      {/* Right-hand engagement rail centered strictly inside the right notch */}
       <div
-        className="absolute flex -translate-x-1/2 flex-col items-center justify-around text-emerald-300/75"
+        className="absolute flex flex-col items-center justify-between text-emerald-300/80"
         style={{
-          right: `${iconCenterRightPct - 2.2}%`,
-          top: `${iconAreaTopPct}%`,
-          height: `${Math.max(10, iconAreaHeightPct)}%`,
+          right: 0,
+          width: `${spec.notchWidthPct}%`,
+          top: `${spec.notchStartYPct + 1.5}%`,
+          bottom: '4%',
         }}
       >
-        <Heart className="h-4 w-4 stroke-[1.75]" />
-        <MessageCircle className="h-4 w-4 stroke-[1.75]" />
-        <Send className="h-4 w-4 stroke-[1.75]" />
+        <Heart style={{ width: '5.5cqw', height: '5.5cqw' }} className="stroke-[1.8]" />
+        <MessageCircle style={{ width: '5.5cqw', height: '5.5cqw' }} className="stroke-[1.8]" />
+        <Repeat2 style={{ width: '5.5cqw', height: '5.5cqw' }} className="stroke-[1.8]" />
+        <Send style={{ width: '5.2cqw', height: '5.2cqw' }} className="stroke-[1.8]" />
+        <Bookmark style={{ width: '5.2cqw', height: '5.2cqw' }} className="stroke-[1.8]" />
+        <Disc3 style={{ width: '5.5cqw', height: '5.5cqw' }} className="stroke-[1.8] opacity-80" />
       </div>
 
-      {/* Bottom caption / profile skeleton guide */}
+      {/* Bottom-left profile + caption skeleton guide (strictly left of the right icon notch) */}
       <div
-        className="absolute inset-x-0 bottom-0 flex flex-col justify-center gap-1.5 px-[6%]"
-        style={{ height: `${spec.bottomPct}%` }}
+        className="absolute bottom-0 flex flex-col justify-end"
+        style={{
+          left: `${spec.leftPct}%`,
+          right: `${spec.notchWidthPct + 2}%`,
+          height: `${spec.bottomPct}%`,
+          paddingBottom: '4.5cqw',
+          gap: '1.6cqw',
+        }}
       >
-        <div className="flex items-center gap-2">
-          <div className="h-4 w-4 shrink-0 rounded-full bg-emerald-400/75" />
-          <div className="h-1.5 w-[56%] rounded-full bg-emerald-400/60" />
-        </div>
-        <div className="ml-6 h-1.5 w-[64%] rounded-full bg-emerald-400/45" />
-        <div className="ml-6 h-1.5 w-[44%] rounded-full bg-emerald-400/35" />
-        <span className="mt-1 self-start rounded bg-black/65 px-1.5 py-0.5 font-mono text-[7px] font-semibold text-emerald-200/85">
+        <span
+          className="self-start rounded bg-black/70 font-mono font-semibold text-emerald-200/90"
+          style={{ fontSize: '1.9cqw', padding: '0.4cqw 1.2cqw' }}
+        >
           CAPTION &amp; UI · {spec.bottomPx}px
         </span>
+        <div className="flex items-center" style={{ gap: '2cqw' }}>
+          <div
+            className="shrink-0 rounded-full bg-emerald-400/75"
+            style={{ width: '7cqw', height: '7cqw' }}
+          />
+          <div
+            className="rounded-full bg-emerald-400/65"
+            style={{ width: '48%', height: '2cqw' }}
+          />
+        </div>
+        <div
+          className="rounded-full bg-emerald-400/45"
+          style={{ width: '88%', height: '1.6cqw' }}
+        />
+        <div
+          className="rounded-full bg-emerald-400/35"
+          style={{ width: '62%', height: '1.6cqw' }}
+        />
       </div>
 
       {/* Instagram Reels 4:5 Feed crop reference */}
       {spec.showFeedCropGuide && (
         <div
-          className="absolute inset-x-[4.5%] border-y border-dotted border-sky-300/55"
-          style={{ top: '14.84%', bottom: '14.84%' }}
+          className="absolute border-y border-dotted border-sky-300/50"
+          style={{
+            left: `${spec.leftPct}%`,
+            right: `${spec.rightPct}%`,
+            top: '14.84%',
+            bottom: '14.84%',
+          }}
         >
-          <span className="absolute top-1 right-2 rounded bg-sky-950/80 px-1 py-0.5 font-mono text-[7px] text-sky-200">
+          <span
+            className="absolute top-[0.8cqw] right-[1.2cqw] rounded bg-sky-950/85 font-mono text-sky-200"
+            style={{ fontSize: '1.8cqw', padding: '0.3cqw 1cqw' }}
+          >
             4:5 Feed
           </span>
         </div>

@@ -4,6 +4,7 @@ import type {
   InstrumentModelId,
 } from '../components/fretboard3d/instrumentPresets';
 import type { ScoreMetadata } from '../core/engine/types';
+import type { ColorThemeId } from '../core/visual/colorThemes';
 
 const HISTORY_INDEX_KEY = 'fretflow:songs:index:v1';
 const SONG_DATA_PREFIX = 'fretflow:songs:data:';
@@ -36,6 +37,7 @@ export interface UserPreferences {
   cameraPreset: CameraPresetId;
   targetFps: 30 | 60;
   dynamicBackgroundEnabled: boolean;
+  colorThemeId: ColorThemeId;
 }
 
 export function buildSongId(fileName: string, metadata: ScoreMetadata): string {

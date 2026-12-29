@@ -3,6 +3,7 @@ import { Text } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { NoteEvent } from '../../core/engine/types';
+import type { ColorTheme } from '../../core/visual/colorThemes';
 import { getInterpolatedCurrentMs, playbackRef } from '../../store/playbackRef';
 import {
   evaluateNoteZDisplacement,
@@ -14,12 +15,12 @@ import {
 const MAX_ACTIVE_POOL = 12;
 const MAX_GHOST_POOL = 16;
 
-// Shared module-level geometries (eliminates ~170 duplicate GPU geometry allocations)
-const ACTIVE_COLLAR_GEO = new THREE.CircleGeometry(0.255, 28);
-const ACTIVE_DISC_GEO = new THREE.CylinderGeometry(0.21, 0.21, 0.045, 28);
-const ACTIVE_BORDER_GEO = new THREE.RingGeometry(0.195, 0.228, 28);
-const ACTIVE_RIPPLE1_GEO = new THREE.RingGeometry(0.205, 0.245, 32);
-const ACTIVE_RIPPLE2_GEO = new THREE.RingGeometry(0.205, 0.235, 32);
+// Clean, legible circular fingertip markers with refined proportions & shared geometries
+const ACTIVE_COLLAR_GEO = new THREE.CircleGeometry(0.26, 32);
+const ACTIVE_DISC_GEO = new THREE.CylinderGeometry(0.22, 0.22, 0.044, 32);
+const ACTIVE_BORDER_GEO = new THREE.RingGeometry(0.205, 0.236, 32);
+const ACTIVE_RIPPLE1_GEO = new THREE.RingGeometry(0.215, 0.248, 36);
+const ACTIVE_RIPPLE2_GEO = new THREE.RingGeometry(0.215, 0.238, 36);
 
 const HARM_BACK_GEO = new THREE.CircleGeometry(0.31, 4);
 const HARM_CORE_GEO = new THREE.CircleGeometry(0.25, 4);
@@ -30,9 +31,9 @@ const HARM_CRYSTAL_GEO = new THREE.OctahedronGeometry(0.095, 0);
 const CONNECTOR_GEO = new THREE.BoxGeometry(1, 0.022, 0.14);
 const BEND_STRETCH_GEO = new THREE.BoxGeometry(0.24, 0.015, 1);
 
-const GHOST_DISC_GEO = new THREE.CircleGeometry(0.205, 24);
-const GHOST_OUTLINE_GEO = new THREE.RingGeometry(0.185, 0.214, 28);
-const GHOST_RING_GEO = new THREE.RingGeometry(0.175, 0.215, 28);
+const GHOST_DISC_GEO = new THREE.CircleGeometry(0.205, 28);
+const GHOST_OUTLINE_GEO = new THREE.RingGeometry(0.186, 0.212, 32);
+const GHOST_RING_GEO = new THREE.RingGeometry(0.184, 0.218, 32);
 
 // Shared immutable materials
 const MAT_ACTIVE_COLLAR = new THREE.MeshBasicMaterial({
@@ -97,8 +98,6 @@ const IDENTITY_QUAT = new THREE.Quaternion();
 const ZERO_MATRIX = new THREE.Matrix4().makeScale(0, 0, 0);
 const UNIT_SCALE = new THREE.Vector3(1, 1, 1);
 
-const COLOR_BORDER_VIBRATO = new THREE.Color('#34d399');
-const COLOR_BORDER_DEFAULT = new THREE.Color('#fef3c7');
 const COLOR_WHITE = new THREE.Color('#ffffff');
 
 interface TroikaTextHandle {
@@ -107,12 +106,13 @@ interface TroikaTextHandle {
   sync?: () => void;
 }
 
-function getNoteColorHex(note: NoteEvent): string {
-  if (note.isMuted) return '#f43f5e'; // Dead note (X)
-  if (note.isHarmonic) return '#67e8f9'; // Crystalline Harmonic (◇)
-  if (note.isPalmMute) return '#818cf8'; // Palm Mute (cool muted indigo)
-  if (note.fret === 0) return '#e5e7eb'; // Open string
-  return '#f59e0b'; // Warm golden-amber
+function getNoteColorHex(note: NoteEvent, theme: ColorTheme): string {
+  if (note.isMuted) return theme.muted;
+  if (note.isHarmonic) return theme.harmonic;
+  if (note.isBend) return theme.bend;
+  if (note.isPalmMute) return theme.palmMute;
+  if (note.fret === 0) return theme.openString;
+  return theme.fretted;
 }
 
 function formatBendStep(quarterTones: number): string {
@@ -124,15 +124,15 @@ function formatBendStep(quarterTones: number): string {
   return `${(quarterTones / 4).toFixed(1)}`;
 }
 
-function getTechniqueBadge(note: NoteEvent): { text: string; color: string } {
-  if (note.isBend) return { text: formatBendStep(note.bendQuarterTones), color: '#fde047' };
-  if (note.isHammerOn) return { text: 'H', color: '#7dd3fc' };
-  if (note.isPullOff) return { text: 'P', color: '#7dd3fc' };
-  if (note.isSlide) return { text: 'S', color: '#fb923c' };
-  if (note.isVibrato) return { text: '~', color: '#34d399' };
-  if (note.isHarmonic) return { text: '◇', color: '#67e8f9' };
-  if (note.isPalmMute) return { text: 'PM', color: '#a5b4fc' };
-  return { text: '', color: '#fef08a' };
+function getTechniqueBadge(note: NoteEvent, theme: ColorTheme): { text: string; color: string } {
+  if (note.isBend) return { text: formatBendStep(note.bendQuarterTones), color: theme.bend };
+  if (note.isHammerOn) return { text: 'H', color: theme.legato };
+  if (note.isPullOff) return { text: 'P', color: theme.legato };
+  if (note.isSlide) return { text: 'S', color: theme.slide };
+  if (note.isVibrato) return { text: '~', color: theme.vibrato };
+  if (note.isHarmonic) return { text: '◇', color: theme.harmonic };
+  if (note.isPalmMute) return { text: 'PM', color: theme.palmMute };
+  return { text: '', color: theme.frettedBorder };
 }
 
 interface NoteMarkersProps {
@@ -241,9 +241,9 @@ export function NoteMarkers({ stringCount, capoFret = 0 }: NoteMarkersProps) {
   }, []);
 
   useFrame((state) => {
-    const { activeNotes, upcomingNotes, lookAheadMs } = playbackRef;
+    const { activeNotes, upcomingNotes, lookAheadMs, colorTheme: theme } = playbackRef;
     const currentMs = getInterpolatedCurrentMs();
-    const elapsed = state.clock.elapsedTime;
+    const elapsed = playbackRef.exportElapsedSec ?? state.clock.elapsedTime;
     const windowMs = Math.max(200, lookAheadMs || 450);
 
     const collarInst = activeCollarInstRef.current;
@@ -298,15 +298,20 @@ export function NoteMarkers({ stringCount, capoFret = 0 }: NoteMarkersProps) {
 
       group.position.set(x, baseY, displacedZ);
 
-      const pulse = 1 + Math.sin(elapsed * 11 + i) * 0.035;
-      group.scale.set(pulse, 1, pulse);
+      // Tactile attack pop (elastic overshoot 1.22 -> 1.0 in first 120ms) + gentle sustain breathe
+      const ageMs = Math.max(0, currentMs - note.startMs);
+      const attackPop =
+        ageMs < 130
+          ? 1 + Math.sin((ageMs / 130) * Math.PI) * 0.22 * (1 - ageMs / 130)
+          : 1 + Math.sin(elapsed * 8 + i) * 0.022;
+      group.scale.set(attackPop, 1, attackPop);
 
       const stdBody = activeStandardBodyRefs.current[i];
       const harmBody = activeHarmonicBodyRefs.current[i];
       if (stdBody) stdBody.visible = !isHarm;
       if (harmBody) harmBody.visible = isHarm;
 
-      const colorHex = getNoteColorHex(note);
+      const colorHex = getNoteColorHex(note, theme);
       const colorChanged = activeLastColorHex.current[i] !== colorHex;
 
       if (isHarm) {
@@ -338,13 +343,13 @@ export function NoteMarkers({ stringCount, capoFret = 0 }: NoteMarkersProps) {
 
         if (collarInst) {
           pos.set(x, baseY - 0.008, displacedZ);
-          scl.set(pulse, pulse, 1);
+          scl.set(attackPop, attackPop, 1);
           mat4.compose(pos, FLAT_QUAT, scl);
           collarInst.setMatrixAt(i, mat4);
         }
         if (discInst) {
           pos.set(x, baseY, displacedZ);
-          scl.set(pulse, 1, pulse);
+          scl.set(attackPop, 1, attackPop);
           mat4.compose(pos, IDENTITY_QUAT, scl);
           discInst.setMatrixAt(i, mat4);
           if (colorChanged) {
@@ -354,38 +359,41 @@ export function NoteMarkers({ stringCount, capoFret = 0 }: NoteMarkersProps) {
           }
         }
         if (borderInst) {
-          pos.set(x, baseY + 0.025, displacedZ);
-          scl.set(pulse, pulse, 1);
+          pos.set(x, baseY + 0.026, displacedZ);
+          scl.set(attackPop, attackPop, 1);
           mat4.compose(pos, FLAT_QUAT, scl);
           borderInst.setMatrixAt(i, mat4);
-          const borderHex = note.isVibrato ? '#34d399' : '#fef3c7';
+          const borderHex = note.isVibrato ? theme.vibrato : theme.frettedBorder;
           if (activeLastBorderHex.current[i] !== borderHex) {
             activeLastBorderHex.current[i] = borderHex;
-            borderInst.setColorAt(i, note.isVibrato ? COLOR_BORDER_VIBRATO : COLOR_BORDER_DEFAULT);
+            col.set(borderHex);
+            borderInst.setColorAt(i, col);
             borderColorDirty = true;
           }
         }
       }
 
-      // Double concentric expanding golden ripples (cached color updates!)
+      // Attack-synced easeOutExpo circular impact ripples (crisp shockwave on pluck, then calm)
       const r1Mesh = activeRipple1MeshRefs.current[i];
       const r1Mat = activeRipple1MatRefs.current[i];
       if (r1Mesh && r1Mat) {
-        const phase1 = (elapsed * 1.9 + i * 0.21) % 1;
-        const scale1 = 1.0 + phase1 * 1.35;
+        const t1 = Math.min(1, ageMs / 460);
+        const expo1 = t1 >= 1 ? 1 : 1 - Math.pow(2, -8 * t1);
+        const scale1 = 1.0 + expo1 * 1.45;
         r1Mesh.scale.set(scale1, scale1, 1);
         if (colorChanged) r1Mat.color.set(colorHex);
-        r1Mat.opacity = Math.max(0.04, 0.78 * (1 - phase1));
+        r1Mat.opacity = Math.max(0, 0.8 * (1 - t1) * (1 - t1));
       }
 
       const r2Mesh = activeRipple2MeshRefs.current[i];
       const r2Mat = activeRipple2MatRefs.current[i];
       if (r2Mesh && r2Mat) {
-        const phase2 = (elapsed * 1.9 + i * 0.21 + 0.5) % 1;
-        const scale2 = 1.0 + phase2 * 1.35;
+        const t2 = Math.max(0, Math.min(1, (ageMs - 75) / 520));
+        const expo2 = t2 >= 1 ? 1 : 1 - Math.pow(2, -7 * t2);
+        const scale2 = 1.0 + expo2 * 1.65;
         r2Mesh.scale.set(scale2, scale2, 1);
         if (colorChanged) r2Mat.color.set(colorHex);
-        r2Mat.opacity = Math.max(0.04, 0.55 * (1 - phase2));
+        r2Mat.opacity = ageMs < 75 ? 0 : Math.max(0, 0.52 * (1 - t2) * (1 - t2));
       }
 
       if (colorChanged) {
@@ -393,16 +401,24 @@ export function NoteMarkers({ stringCount, capoFret = 0 }: NoteMarkersProps) {
       }
 
       const label = note.isMuted ? 'X' : note.isGhost ? `(${note.fret})` : String(note.fret);
-      if (activeLastLabels.current[i] !== label) {
-        activeLastLabels.current[i] = label;
+      const textColor =
+        note.isBend && !note.isMuted && !note.isHarmonic
+          ? theme.bendText
+          : note.isMuted || note.isHarmonic || note.isPalmMute
+            ? '#ffffff'
+            : theme.frettedText;
+      const labelKey = `${label}|${textColor}`;
+      if (activeLastLabels.current[i] !== labelKey) {
+        activeLastLabels.current[i] = labelKey;
         const textObj = activeTextRefs.current[i];
         if (textObj) {
           textObj.text = label;
+          textObj.color = textColor;
           textObj.sync?.();
         }
       }
 
-      const badge = getTechniqueBadge(note);
+      const badge = getTechniqueBadge(note, theme);
       if (activeLastTechs.current[i] !== badge.text) {
         activeLastTechs.current[i] = badge.text;
         const techObj = activeTechTextRefs.current[i];
@@ -425,7 +441,7 @@ export function NoteMarkers({ stringCount, capoFret = 0 }: NoteMarkersProps) {
           const targetX = getFretCenterX(targetFret);
           const midX = (x + targetX) * 0.5;
           const span = Math.max(0.25, Math.abs(targetX - x));
-          const connHex = note.isSlide ? '#fb923c' : '#7dd3fc';
+          const connHex = note.isSlide ? theme.slide : theme.legato;
           connector.visible = true;
           connector.position.set(midX, note.isSlide ? 0.095 : 0.125, baseZ);
           connector.scale.set(span, 1, note.isSlide ? 2.2 : 1.5);
@@ -496,20 +512,22 @@ export function NoteMarkers({ stringCount, capoFret = 0 }: NoteMarkersProps) {
       const ringMesh = ghostRingMeshRefs.current[i];
       const ringMat = ghostRingMatRefs.current[i];
       if (ringMesh && ringMat) {
-        const scale = 2.1 - progress * 1.1;
+        // Smooth easeOut circular countdown ring locking cleanly onto the target fret
+        const easeProg = 1 - Math.pow(1 - progress, 2.2);
+        const scale = 2.05 - easeProg * 1.05;
         ringMesh.scale.set(scale, scale, 1);
         const ghostHex = note.isMuted
-          ? '#f43f5e'
+          ? theme.muted
           : note.isHarmonic
-            ? '#67e8f9'
+            ? theme.harmonic
             : note.isPalmMute
-              ? '#818cf8'
-              : '#fbbf24';
+              ? theme.palmMute
+              : theme.ghost;
         if (ghostLastColorHex.current[i] !== ghostHex) {
           ghostLastColorHex.current[i] = ghostHex;
           ringMat.color.set(ghostHex);
         }
-        ringMat.opacity = 0.12 + progress * 0.78;
+        ringMat.opacity = 0.14 + easeProg * 0.78;
       }
 
       const label = note.isMuted ? 'X' : String(note.fret);
@@ -687,9 +705,9 @@ export function NoteMarkers({ stringCount, capoFret = 0 }: NoteMarkersProps) {
             }}
             position={[0, 0.028, 0]}
             rotation={[-Math.PI * 0.5, 0, 0]}
-            fontSize={0.2}
+            fontSize={0.21}
             fontWeight={800}
-            color="#0a0a0c"
+            color="#ffffff"
             anchorX="center"
             anchorY="middle"
           >

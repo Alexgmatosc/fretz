@@ -177,12 +177,19 @@ function StudioSmartCamera({
       (((isVertical ? 1.24 : 0.98) * currentSpanZoom.current) / Math.max(0.55, cameraZoom)) *
       animMultiplier;
 
+    // Optical framing offset for 9:16 safe-zone composition:
+    // Shifts the guitar slightly down & left of raw screen center so the neck sits cleanly
+    // in the open middle window between the top 2D tab (12.5–27%), the right IG/TikTok
+    // 5-icon column (21% wide from 49.5% Y), and the bottom title + caption area (20.5%).
+    const opticalOffsetX = isVertical ? 0.42 * baseScale : 0;
+    const opticalOffsetZ = isVertical ? -0.32 * baseScale : 0;
+
     camera.position.set(
-      worldFocus.x + -0.35 * baseScale,
+      worldFocus.x + opticalOffsetX + -0.35 * baseScale,
       9.4 * baseScale,
-      worldFocus.z + 4.4 * baseScale,
+      worldFocus.z + opticalOffsetZ + 4.4 * baseScale,
     );
-    lookAtVec.current.set(worldFocus.x, 0, worldFocus.z);
+    lookAtVec.current.set(worldFocus.x + opticalOffsetX, 0, worldFocus.z + opticalOffsetZ);
     camera.lookAt(lookAtVec.current);
   });
 

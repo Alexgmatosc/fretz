@@ -8,10 +8,6 @@ import { TOTAL_FRETS, getFretCenterX, getNeckWidth, getStringZ } from './fretboa
 
 const LANDMARK_FRETS = new Set([1, 3, 5, 7, 9, 12, 15, 17, 19, 21]);
 
-const COLOR_DEFAULT_PILL = new THREE.Color('#f59e0b');
-const COLOR_SLIDE_PILL = new THREE.Color('#fb923c');
-const COLOR_LEGATO_PILL = new THREE.Color('#7dd3fc');
-
 const LIQUID_PILL_VERT = /* glsl */ `
   varying vec2 vRailPos;
   uniform vec2 uPlaneSize;
@@ -163,7 +159,7 @@ export function FretNumbers({
           uRightRadius: { value: baseRadius },
           uOpacity: { value: 0 },
           uTime: { value: 0 },
-          uColor: { value: new THREE.Color('#f59e0b') },
+          uColor: { value: new THREE.Color('#f43f5e') },
         },
       }),
     [railBounds.width, railBounds.height, railBounds.centerX, baseRadius],
@@ -187,12 +183,26 @@ export function FretNumbers({
     leftRadius: baseRadius,
     rightRadius: baseRadius,
     opacity: 0,
-    color: new THREE.Color('#f59e0b'),
+    color: new THREE.Color('#f43f5e'),
   });
-  const targetColorScratch = useRef(new THREE.Color('#f59e0b'));
+  const targetColorScratch = useRef(new THREE.Color('#f43f5e'));
+  const prevExportSecRef = useRef<number | null>(null);
 
   useFrame((r3fState, delta) => {
-    const dt = Math.min(delta, 0.05);
+    const exportSec = playbackRef.exportElapsedSec;
+    let dt = Math.min(delta, 0.05);
+    if (exportSec !== null) {
+      if (prevExportSecRef.current !== null && exportSec >= prevExportSecRef.current) {
+        dt = Math.min(0.05, Math.max(0.001, exportSec - prevExportSecRef.current));
+      } else {
+        dt = 1 / 60;
+      }
+      prevExportSecRef.current = exportSec;
+    } else {
+      prevExportSecRef.current = null;
+    }
+    const theme = playbackRef.colorTheme;
+    const elapsed = exportSec ?? r3fState.clock.elapsedTime;
     const openFret = capoFretRef.current;
     const currentMs = getInterpolatedCurrentMs();
     const activeFrets = activeFretsRef.current;
@@ -272,15 +282,17 @@ export function FretNumbers({
         const movingRight = targetCenter > currCenter + 0.05;
         const movingLeft = targetCenter < currCenter - 0.05;
 
-        const leadStiff = isTechniqueGlide ? 260 : 210;
-        const trailStiff = isTechniqueGlide ? 135 : 105;
-        const leadDamp = isTechniqueGlide ? 26 : 22;
-        const trailDamp = isTechniqueGlide ? 20 : 17;
+        // Critically-damped liquid springs (zeta >= 1.0): silky pulled-droplet stretch
+        // with zero nervous jitter/oscillation during fast legato (H/P) runs!
+        const leadStiff = isTechniqueGlide ? 220 : 190;
+        const trailStiff = isTechniqueGlide ? 115 : 95;
+        const leadDamp = isTechniqueGlide ? 30 : 28;
+        const trailDamp = isTechniqueGlide ? 22 : 20;
 
-        const leftStiff = movingLeft ? leadStiff : movingRight ? trailStiff : 175;
-        const leftDamp = movingLeft ? leadDamp : movingRight ? trailDamp : 21;
-        const rightStiff = movingRight ? leadStiff : movingLeft ? trailStiff : 175;
-        const rightDamp = movingRight ? leadDamp : movingLeft ? trailDamp : 21;
+        const leftStiff = movingLeft ? leadStiff : movingRight ? trailStiff : 165;
+        const leftDamp = movingLeft ? leadDamp : movingRight ? trailDamp : 26;
+        const rightStiff = movingRight ? leadStiff : movingLeft ? trailStiff : 165;
+        const rightDamp = movingRight ? leadDamp : movingLeft ? trailDamp : 26;
 
         const leftAccel = (targetLeftX - state.leftX) * leftStiff - state.leftVel * leftDamp;
         const rightAccel = (targetRightX - state.rightX) * rightStiff - state.rightVel * rightDamp;
@@ -327,12 +339,9 @@ export function FretNumbers({
       const targetOpacity = isTechniqueGlide ? 0.42 : isGroupedChord ? 0.36 : 0.4;
       state.opacity = THREE.MathUtils.lerp(state.opacity, targetOpacity, fadeLerp);
 
-      const targetColor = hasSlide
-        ? COLOR_SLIDE_PILL
-        : hasLegato
-          ? COLOR_LEGATO_PILL
-          : COLOR_DEFAULT_PILL;
-      targetColorScratch.current.copy(targetColor);
+      targetColorScratch.current.set(
+        hasSlide ? theme.slide : hasLegato ? theme.legato : theme.fretted,
+      );
       state.color.lerp(targetColorScratch.current, sizeLerp);
     } else {
       // Gentle decay & settle when idle or on open strings
@@ -362,14 +371,14 @@ export function FretNumbers({
         mat.uniforms.uLeftRadius!.value = lr;
         mat.uniforms.uRightRadius!.value = rr;
         mat.uniforms.uOpacity!.value = state.opacity;
-        mat.uniforms.uTime!.value = r3fState.clock.elapsedTime;
+        mat.uniforms.uTime!.value = elapsed;
         (mat.uniforms.uColor!.value as THREE.Color).copy(state.color);
       }
     }
 
     // Subtle per-fret typography micro-interactions synced to the liquid capsule
     const textLerp = 1 - Math.exp(-dt * 14);
-    const activeTextColor = hasSlide ? '#fed7aa' : hasLegato ? '#bae6fd' : '#fde047';
+    const activeTextColor = hasSlide ? theme.slideText : hasLegato ? theme.legatoText : '#ffffff';
 
     for (let f = 1; f <= TOTAL_FRETS; f++) {
       const isDirectActive = activeFrets.has(f);

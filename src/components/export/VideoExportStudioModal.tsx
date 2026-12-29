@@ -21,11 +21,14 @@ import {
   type ExportTabStyle,
 } from '../../core/export/VideoExportEngine';
 import { sampleDifficultyBgColor } from '../../core/music/DifficultyAnalyzer';
+import { COLOR_THEMES, getColorThemeById, type ColorThemeId } from '../../core/visual/colorThemes';
 import {
   clearCustomExportBg,
   loadCustomExportBg,
   saveCustomExportBg,
+  saveUserPreferences,
 } from '../../store/persistence';
+import { wakeFrameScheduler } from '../../store/frameScheduler';
 import { getInterpolatedCurrentMs, playbackRef } from '../../store/playbackRef';
 import { useAppStore } from '../../store/useAppStore';
 import type { InstrumentModelId } from '../fretboard3d/instrumentPresets';
@@ -82,6 +85,17 @@ export function VideoExportStudioModal({
   const loopStartMeasure = useAppStore((s) => s.loopStartMeasure);
   const loopEndMeasure = useAppStore((s) => s.loopEndMeasure);
   const status = useAppStore((s) => s.status);
+  const colorThemeId = useAppStore((s) => s.colorThemeId);
+  const activeColorTheme = getColorThemeById(colorThemeId);
+
+  const handleSelectColorTheme = useCallback((nextId: ColorThemeId) => {
+    const theme = getColorThemeById(nextId);
+    playbackRef.colorTheme = theme;
+    playbackRef.lastUpdatedAt = performance.now();
+    useAppStore.getState().setColorThemeId(theme.id);
+    wakeFrameScheduler(450);
+    void saveUserPreferences({ colorThemeId: theme.id });
+  }, []);
 
   const [aspectRatio, setAspectRatio] = useState<ExportAspectRatio>('9:16');
   const [exportResolution, setExportResolution] = useState<'1080p' | '720p'>('1080p');
@@ -260,6 +274,7 @@ export function VideoExportStudioModal({
       title: displayTitle,
       artist: displayArtist,
       trackName: displayTrackName,
+      colorThemeId,
     });
     const tabCanvas = tabHostRef.current?.querySelector('canvas') ?? null;
 
@@ -625,6 +640,7 @@ export function VideoExportStudioModal({
     aspectRatio,
     bgBlurPx,
     bgPreset,
+    colorThemeId,
     displayArtist,
     displayTitle,
     displayTrackName,
@@ -692,6 +708,7 @@ export function VideoExportStudioModal({
             <div
               className="relative overflow-hidden rounded-2xl border border-white/12 shadow-2xl shadow-black/70"
               style={{
+                containerType: 'inline-size',
                 aspectRatio: isVertical ? '9 / 16' : '16 / 9',
                 height: isVertical ? 'min(72vh, 660px)' : 'auto',
                 width: isVertical ? 'auto' : 'min(72vw, 840px)',
@@ -740,29 +757,34 @@ export function VideoExportStudioModal({
                 />
               )}
 
-              {/* Top 2D Tablature Overlay (Floating minimal RRSS style or Card) */}
+              {/* Top 2D Tablature Overlay (exact safe-zone proportions matching computeExportLayout) */}
               {tabStyle !== 'off' && (
                 <>
                   {tabStyle === 'minimal' && (
                     <div
-                      className="pointer-events-none absolute inset-x-0 top-0 z-10 h-44"
+                      className="pointer-events-none absolute inset-x-0 top-0 z-10"
                       style={{
+                        height: isVertical ? '33%' : '30%',
                         background:
                           'linear-gradient(180deg, rgba(6,7,11,0.74) 0%, rgba(6,7,11,0.28) 68%, transparent 100%)',
                       }}
                     />
                   )}
                   <div
-                    className={`pointer-events-none absolute inset-x-0 top-0 z-10 ${
-                      isVertical ? 'px-4 pt-7' : 'px-6 pt-5'
-                    }`}
+                    className="pointer-events-none absolute inset-x-0 z-10"
+                    style={{
+                      top: isVertical ? '12.5%' : '4.4%',
+                      height: isVertical ? '14.5%' : '18%',
+                      paddingLeft: isVertical ? '6.5%' : '3.8%',
+                      paddingRight: isVertical ? '6.5%' : '3.8%',
+                    }}
                   >
                     <div
                       ref={tabHostRef}
                       className={
                         tabStyle === 'card'
-                          ? 'overflow-hidden rounded-xl border border-white/14 bg-[#0d0f14]/85'
-                          : 'overflow-hidden'
+                          ? 'h-full overflow-hidden rounded-xl border border-white/14 bg-[#0d0f14]/85'
+                          : 'h-full overflow-hidden'
                       }
                     >
                       <ScrollingTabCanvas
@@ -770,50 +792,110 @@ export function VideoExportStudioModal({
                         tuning={tuning}
                         transparent={tabStyle === 'minimal'}
                         renderNowRef={renderTabRef}
-                        className={isVertical ? 'h-[104px]' : 'h-[108px]'}
+                        className="h-full w-full"
                       />
                     </div>
                   </div>
                 </>
               )}
 
-              {/* Bottom RRSS Scrim + Large Song Title (bottom-left) & Badge (bottom-right) */}
+              {/* Bottom RRSS Scrim + Proportional Typography (cqw matches 1080×1920 MP4 1:1!) */}
               {(showHeader || showWatermark) && (
                 <div
                   className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex items-end justify-between gap-3"
                   style={{
-                    paddingLeft: isVertical ? 20 : 28,
-                    paddingRight: isVertical ? 20 : 28,
-                    paddingBottom: isVertical ? 48 : 26,
-                    paddingTop: isVertical ? 96 : 64,
+                    paddingLeft: isVertical ? '6.5%' : '3.8%',
+                    paddingRight: isVertical ? '22.5%' : '3.8%',
+                    paddingBottom: isVertical ? '20.5%' : '5.8%',
+                    paddingTop: isVertical ? '18%' : '10%',
                     background:
-                      'linear-gradient(180deg, transparent 0%, rgba(4,5,8,0.58) 52%, rgba(4,5,8,0.9) 100%)',
+                      'linear-gradient(180deg, transparent 0%, rgba(4,5,8,0.52) 48%, rgba(4,5,8,0.88) 100%)',
                   }}
                 >
-                  {showHeader && displayTitle ? (
-                    <div className="min-w-0 flex-1">
+                  <div className="min-w-0 flex-1">
+                    {isVertical && showWatermark && (
                       <div
-                        className={`font-extrabold tracking-tight break-words whitespace-normal text-white drop-shadow-[0_3px_12px_rgba(0,0,0,0.85)] ${
-                          isVertical ? 'text-[22px] leading-[1.12]' : 'text-[24px] leading-[1.12]'
-                        }`}
+                        className="inline-flex items-center rounded border bg-[#0c0a0e]/80 font-mono font-bold tracking-wider text-slate-50"
+                        style={{
+                          borderColor: `${activeColorTheme.fretted}70`,
+                          fontSize: '1.65cqw',
+                          lineHeight: 1.2,
+                          padding: '0.45cqw 1cqw',
+                          gap: '0.8cqw',
+                          marginBottom: '1.1cqw',
+                        }}
                       >
-                        {displayTitle}
+                        <span
+                          className="inline-block rounded-full"
+                          style={{
+                            width: '0.75cqw',
+                            height: '0.75cqw',
+                            backgroundColor: activeColorTheme.fretted,
+                            boxShadow: `0 0 6px ${activeColorTheme.fretted}`,
+                          }}
+                        />
+                        <span>FRETZ // 3D</span>
                       </div>
+                    )}
+                    {showHeader && displayTitle && (
                       <div
-                        className={`mt-1 font-semibold break-words whitespace-normal text-slate-200/88 drop-shadow ${
-                          isVertical ? 'text-[11.5px] leading-snug' : 'text-[12.5px] leading-snug'
-                        }`}
+                        className="flex items-stretch"
+                        style={{ gap: isVertical ? '1.4cqw' : '0.85cqw' }}
                       >
-                        {[displayArtist, displayTrackName].filter(Boolean).join(' · ')}
+                        <span
+                          className="shrink-0 rounded-full"
+                          style={{
+                            width: isVertical ? '0.4cqw' : '0.25cqw',
+                            background: `linear-gradient(180deg, ${activeColorTheme.fretted} 0%, ${activeColorTheme.editorialEnd} 100%)`,
+                            boxShadow: `0 0 10px ${activeColorTheme.fretted}88`,
+                          }}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div
+                            className="font-extrabold tracking-tight break-words whitespace-normal text-white drop-shadow-[0_3px_12px_rgba(0,0,0,0.85)]"
+                            style={{
+                              fontSize: isVertical ? '4.2cqw' : '2.6cqw',
+                              lineHeight: 1.15,
+                            }}
+                          >
+                            {displayTitle}
+                          </div>
+                          <div
+                            className="font-semibold break-words whitespace-normal text-slate-200/90 drop-shadow"
+                            style={{
+                              fontSize: isVertical ? '2.35cqw' : '1.35cqw',
+                              lineHeight: 1.32,
+                              marginTop: isVertical ? '0.6cqw' : '0.35cqw',
+                            }}
+                          >
+                            {[displayArtist, displayTrackName].filter(Boolean).join(' · ')}
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  ) : (
-                    <div />
-                  )}
+                    )}
+                  </div>
 
-                  {showWatermark && (
-                    <div className="shrink-0 rounded-md border border-white/16 bg-[#0c0e13]/75 px-2 py-1 font-mono text-[10px] font-bold tracking-wider text-neutral-100">
-                      FRETZ 3D
+                  {!isVertical && showWatermark && (
+                    <div
+                      className="inline-flex shrink-0 items-center rounded-md border bg-[#0c0a0e]/80 font-mono font-bold tracking-wider text-slate-50"
+                      style={{
+                        borderColor: `${activeColorTheme.fretted}70`,
+                        fontSize: '0.95cqw',
+                        lineHeight: 1.2,
+                        padding: '0.35cqw 0.7cqw',
+                        gap: '0.45cqw',
+                      }}
+                    >
+                      <span
+                        className="inline-block rounded-full"
+                        style={{
+                          width: '0.45cqw',
+                          height: '0.45cqw',
+                          backgroundColor: activeColorTheme.fretted,
+                          boxShadow: `0 0 6px ${activeColorTheme.fretted}`,
+                        }}
+                      />
+                      <span>FRETZ // 3D</span>
                     </div>
                   )}
                 </div>
@@ -1035,6 +1117,42 @@ export function VideoExportStudioModal({
                   </label>
                 </div>
               )}
+            </section>
+
+            {/* Color Palette Quick Switcher */}
+            <section className="space-y-2 border-t border-white/8 pt-4">
+              <h3 className="text-[11px] font-semibold tracking-wider text-neutral-400 uppercase">
+                Color Palette
+              </h3>
+              <div className="grid grid-cols-5 gap-1.5">
+                {COLOR_THEMES.map((theme) => {
+                  const active = theme.id === colorThemeId;
+                  return (
+                    <button
+                      key={theme.id}
+                      type="button"
+                      disabled={isExporting}
+                      title={theme.name}
+                      onClick={() => handleSelectColorTheme(theme.id)}
+                      className={`flex flex-col items-center gap-1 rounded-lg border p-1.5 transition disabled:opacity-45 ${
+                        active
+                          ? 'border-white/40 bg-white/10 text-white'
+                          : 'border-white/8 bg-[#111215] text-neutral-400 hover:border-white/18'
+                      }`}
+                    >
+                      <span
+                        className="h-4 w-4 rounded-full border border-white/25"
+                        style={{
+                          background: `linear-gradient(135deg, ${theme.swatches[0]} 50%, ${theme.swatches[1]} 50%)`,
+                        }}
+                      />
+                      <span className="max-w-full truncate text-[9px] font-medium">
+                        {theme.name.split(' ')[0]}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </section>
 
             {/* Background & Custom Image */}
