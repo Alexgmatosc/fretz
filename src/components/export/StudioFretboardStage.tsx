@@ -3,6 +3,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { ExportAnimState, ExportAspectRatio } from '../../core/export/VideoExportEngine';
 import { sampleDifficultyBgColor } from '../../core/music/DifficultyAnalyzer';
+import { evaluatePercussionFlash } from '../../core/music/PercussionAnalyzer';
 import { getInterpolatedCurrentMs, playbackRef } from '../../store/playbackRef';
 import { DynamicStrings } from '../fretboard3d/DynamicStrings';
 import { FretNumbers } from '../fretboard3d/FretNumbers';
@@ -267,6 +268,7 @@ const STUDIO_ATMOSPHERE_VERT = /* glsl */ `
 const STUDIO_ATMOSPHERE_FRAG = /* glsl */ `
   uniform float uTime;
   uniform float uIntensity;
+  uniform float uFlash;
   uniform vec3 uAccent;
   uniform vec3 uSecondary;
   varying vec2 vUv;
@@ -294,8 +296,11 @@ const STUDIO_ATMOSPHERE_FRAG = /* glsl */ `
     // Subtle dithering grain eliminates dark H.264/MP4 banding on Reels/TikTok
     float grain = (hash(vUv * 512.0 + fract(uTime)) - 0.5) * 0.022;
 
-    vec3 col = uAccent * (keyGlow + beams) + uSecondary * rimGlow + grain;
-    float alpha = clamp(keyGlow * 0.78 + rimGlow * 0.65 + beams * 0.9, 0.0, 0.82);
+    // Subtle white percussion pulse synced to kick/snare/crash hits
+    float flashCenter = smoothstep(1.25, 0.0, length((vUv - vec2(0.5, 0.5)) * vec2(1.0, 1.1)));
+    float flashAmt = uFlash * (0.065 + flashCenter * 0.085);
+    vec3 col = uAccent * (keyGlow + beams) + uSecondary * rimGlow + vec3(0.95, 0.97, 1.0) * flashAmt + grain;
+    float alpha = clamp(keyGlow * 0.78 + rimGlow * 0.65 + beams * 0.9 + flashAmt, 0.0, 0.85);
     gl_FragColor = vec4(col, alpha);
   }
 `;
@@ -371,6 +376,7 @@ function StudioAtmosphereShader() {
     () => ({
       uTime: { value: 0 },
       uIntensity: { value: 0.25 },
+      uFlash: { value: 0 },
       uAccent: { value: new THREE.Color('#38bdf8') },
       uSecondary: { value: new THREE.Color('#f43f5e') },
     }),
@@ -397,6 +403,11 @@ function StudioAtmosphereShader() {
     const t = playbackRef.exportElapsedSec ?? state.clock.elapsedTime;
     mat.uniforms.uTime!.value = t;
     mat.uniforms.uIntensity!.value = currentIntensity.current;
+    const flash =
+      playbackRef.isPlaying || playbackRef.exportTimeMs !== null
+        ? evaluatePercussionFlash(playbackRef.percussionHits, getInterpolatedCurrentMs())
+        : 0;
+    mat.uniforms.uFlash!.value = flash;
     const rgb = sampleDifficultyBgColor(currentIntensity.current, rgbScratch.current);
     (mat.uniforms.uAccent!.value as THREE.Color).setRGB(
       Math.min(1, (rgb.r + 95) / 255),
