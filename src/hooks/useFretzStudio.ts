@@ -19,6 +19,7 @@ import {
   isSupportedSoundFontFile,
 } from '../core/engine/soundFonts';
 import { findTuningPresetById, remapNotesToTuning } from '../core/music/TuningRemapper';
+import { extractPercussionHits } from '../core/music/PercussionAnalyzer';
 import {
   buildSongId,
   deleteSavedLoop,
@@ -150,6 +151,7 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
           resetPlaybackRef();
           playbackRef.endMs = data.metadata.durationMs;
           playbackRef.selectedTrackIndex = initialTrackIndex;
+          playbackRef.percussionHits = extractPercussionHits(data.tracks, data.notesByTrack);
           setPlaybackTrackData(data.notesByTrack[initialTrackIndex] ?? [], data.measures);
           wakeFrameScheduler(900);
 

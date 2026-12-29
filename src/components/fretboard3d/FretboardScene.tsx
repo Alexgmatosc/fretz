@@ -6,6 +6,7 @@ import {
   createGradientPaletteScratch,
   sampleDifficultyGradient,
 } from '../../core/music/DifficultyAnalyzer';
+import { evaluatePercussionFlash } from '../../core/music/PercussionAnalyzer';
 import { subscribeFrame, wakeFrameScheduler } from '../../store/frameScheduler';
 import { saveUserPreferences } from '../../store/persistence';
 import { getInterpolatedCurrentMs, playbackRef } from '../../store/playbackRef';
@@ -76,6 +77,7 @@ uniform vec3 uOrbC;
 uniform float uIntensity;
 uniform float uPhase;
 uniform float uAspect;
+uniform float uFlash;
 
 // Triangular screen-space dither to eliminate 8-bit gradient banding
 float ditherNoise(vec2 p) {
@@ -122,6 +124,11 @@ void main() {
   float vigAmt = smoothstep(0.42, 1.38, length(vig));
   col = mix(col, vec3(0.015, 0.018, 0.03), vigAmt * 0.58);
 
+  // Subtle white percussion pulse centered on the stage (never washes out strings)
+  float centerMask = smoothstep(1.35, 0.0, length((vUv - vec2(0.5, 0.5)) * vec2(1.0, 1.15)));
+  float flashAmt = uFlash * (0.075 + centerMask * 0.085);
+  col = mix(col, vec3(0.95, 0.97, 1.0), clamp(flashAmt, 0.0, 0.16));
+
   col += ditherNoise(gl_FragCoord.xy);
   gl_FragColor = vec4(max(col, vec3(0.0)), 1.0);
 }
@@ -154,6 +161,7 @@ function DynamicBackdrop({ baseColor, enabled }: { baseColor: string; enabled: b
       uIntensity: { value: 0 },
       uPhase: { value: 0 },
       uAspect: { value: 1.6 },
+      uFlash: { value: 0 },
     };
   }, []);
 
@@ -260,11 +268,16 @@ function DynamicBackdrop({ baseColor, enabled }: { baseColor: string; enabled: b
       );
       mat.uniforms.uIntensity!.value = currentIntensity.current;
       mat.uniforms.uPhase!.value = phaseRef.current;
+      const flash = playbackRef.isPlaying
+        ? evaluatePercussionFlash(playbackRef.percussionHits, getInterpolatedCurrentMs())
+        : 0;
+      mat.uniforms.uFlash!.value = flash;
     }
 
     if (glowRef.current) {
+      const flash = mat ? (mat.uniforms.uFlash!.value as number) : 0;
       glowRef.current.color.setRGB(p.orbA.r / 255, p.orbA.g / 255, p.orbA.b / 255);
-      glowRef.current.intensity = 0.35 + currentIntensity.current * 1.15;
+      glowRef.current.intensity = 0.35 + currentIntensity.current * 1.15 + flash * 0.55;
     }
   });
 

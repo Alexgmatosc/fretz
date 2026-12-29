@@ -1,10 +1,12 @@
 import type { MeasureInfo, NoteEvent, PlaybackStateSnapshot } from '../core/engine/types';
 import { analyzeTrackDifficulty } from '../core/music/DifficultyAnalyzer';
+import type { PercussionHit } from '../core/music/PercussionAnalyzer';
 
 export interface HighFreqPlaybackState extends PlaybackStateSnapshot {
   playbackSpeed: number;
   lastSyncPerfMs: number;
   measureDifficulty: number[];
+  percussionHits: PercussionHit[];
   dynamicBackgroundEnabled: boolean;
   /** Non-null during offline frame-by-frame MP4 rendering for exact deterministic sync. */
   exportTimeMs: number | null;
@@ -34,6 +36,7 @@ export const playbackRef: HighFreqPlaybackState = {
   lastSyncPerfMs: 0,
   lastUpdatedAt: 0,
   measureDifficulty: [],
+  percussionHits: [],
   dynamicBackgroundEnabled: true,
   exportTimeMs: null,
   exportElapsedSec: null,
@@ -69,6 +72,7 @@ export function resetPlaybackRef(): void {
   playbackRef.trackNotes = [];
   playbackRef.measures = [];
   playbackRef.measureDifficulty = [];
+  playbackRef.percussionHits = [];
   playbackRef.isPlaying = false;
   playbackRef.selectedTrackIndex = 0;
   playbackRef.playbackSpeed = 1.0;
