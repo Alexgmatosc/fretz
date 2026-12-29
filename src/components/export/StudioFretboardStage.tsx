@@ -229,8 +229,11 @@ function StudioGuitarMaterialPolish({
     };
 
     applyPolish();
+
     // Re-run once shortly after mount in case Suspense GLB finishes resolving
-    const timer = window.setTimeout(applyPolish, 250);
+    const timer = window.setTimeout(() => {
+      applyPolish();
+    }, 300);
 
     return () => {
       window.clearTimeout(timer);
@@ -494,7 +497,7 @@ export function StudioFretboardStage({
       <Canvas
         frameloop={isExporting ? 'never' : 'always'}
         shadows
-        dpr={2.5}
+        dpr={2}
         gl={{
           alpha: true,
           antialias: true,
@@ -505,6 +508,12 @@ export function StudioFretboardStage({
         }}
         onCreated={({ gl }) => {
           gl.setClearColor(0x000000, 0);
+          // Bake static 2048px guitar shadow map once (guitar & light don't move -> 0ms shadow cost/frame)
+          gl.shadowMap.autoUpdate = false;
+          gl.shadowMap.needsUpdate = true;
+          window.setTimeout(() => {
+            gl.shadowMap.needsUpdate = true;
+          }, 350);
           onCanvasReady(gl.domElement);
         }}
         camera={{

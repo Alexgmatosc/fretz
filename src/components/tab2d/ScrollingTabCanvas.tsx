@@ -368,7 +368,7 @@ export function ScrollingTabCanvas({
               : String(note.fret);
         const pillW = Math.max(21, displayLabel.length * 8 + 9);
         const pillH = 19;
-        if (isActive) {
+        if (isActive && playbackRef.exportTimeMs === null) {
           ctx.shadowColor = color;
           ctx.shadowBlur = transparent ? 12 : 8;
         }

@@ -62,11 +62,11 @@ export function isWebCodecsMp4Supported(): boolean {
 }
 
 const H264_CANDIDATES = [
-  'avc1.640034', // High Profile L5.2 (supports 1080x1920@90+)
-  'avc1.640033', // High Profile L5.1 (supports 1080x1920@60)
+  'avc1.640033', // High Profile L5.1 (hardware VideoToolbox/NVENC 1080x1920@60-90)
+  'avc1.4d0032', // Main Profile L5.0 (widely hardware-accelerated)
   'avc1.64002a', // High Profile L4.2
-  'avc1.4d0032', // Main Profile L5.0
   'avc1.4d002a', // Main Profile L4.2
+  'avc1.640034', // High Profile L5.2
   'avc1.42002a', // Baseline Profile L4.2
   'avc1.42001f', // Baseline Profile L3.1
 ] as const;
@@ -78,8 +78,9 @@ async function pickH264EncoderConfig(
 ): Promise<VideoEncoderConfig | null> {
   const bitrate = fps >= 90 ? 18_000_000 : fps >= 60 ? 14_000_000 : 9_000_000;
 
-  for (const codec of H264_CANDIDATES) {
-    for (const hardwareAcceleration of ['prefer-hardware', 'no-preference'] as const) {
+  // Probe hardware-accelerated configs across ALL codecs FIRST before falling back to software
+  for (const hardwareAcceleration of ['prefer-hardware', 'no-preference'] as const) {
+    for (const codec of H264_CANDIDATES) {
       const config: VideoEncoderConfig = {
         codec,
         width,
@@ -87,6 +88,7 @@ async function pickH264EncoderConfig(
         bitrate,
         framerate: fps,
         hardwareAcceleration,
+        latencyMode: 'realtime',
         avc: { format: 'avc' },
       };
       try {
@@ -287,7 +289,8 @@ export async function renderOfflineMp4Video(
   const compositor = document.createElement('canvas');
   compositor.width = width;
   compositor.height = height;
-  const ctx = compositor.getContext('2d');
+  // Opaque 2D context skips 2M+ per-frame alpha channel composites at 1080x1920
+  const ctx = compositor.getContext('2d', { alpha: false });
   if (!ctx) {
     videoEncoder.close();
     audioEncoder?.close();
@@ -412,14 +415,13 @@ export async function renderOfflineMp4Video(
       videoEncoder.encode(frame, { keyFrame: k % keyFrameInterval === 0 });
       frame.close();
 
-      while (videoEncoder.encodeQueueSize > 12 && !params.isCancelled()) {
+      while (videoEncoder.encodeQueueSize > 24 && !params.isCancelled()) {
         await new Promise((r) => setTimeout(r, 0));
       }
 
-      // Yield only every ~140ms (instead of every 2 frames) to avoid 4ms setTimeout
-      // throttling and redundant React progress re-renders (~4x faster offline render!)
+      // Yield only every ~180ms so the GPU encoder stays saturated with minimal UI overhead
       const nowPerf = performance.now();
-      if (nowPerf - lastYieldPerf >= 140 || k === totalFrames - 1) {
+      if (nowPerf - lastYieldPerf >= 180 || k === totalFrames - 1) {
         lastYieldPerf = nowPerf;
         params.onProgress({
           phase: 'encoding',
