@@ -83,6 +83,7 @@ export function VideoExportStudioModal({
   const status = useAppStore((s) => s.status);
 
   const [aspectRatio, setAspectRatio] = useState<ExportAspectRatio>('9:16');
+  const [exportResolution, setExportResolution] = useState<'1080p' | '720p'>('1080p');
   const [exportFps, setExportFps] = useState<90 | 60 | 30>(60);
   const [rangeMode, setRangeMode] = useState<ExportRangeMode>('full');
   const [customStartBar, setCustomStartBar] = useState(1);
@@ -220,7 +221,14 @@ export function VideoExportStudioModal({
     setExportProgress(0);
     setIsExporting(true);
 
-    const dims = EXPORT_DIMENSIONS[aspectRatio];
+    const baseDims = EXPORT_DIMENSIONS[aspectRatio];
+    const dims =
+      exportResolution === '720p'
+        ? {
+            width: Math.round((baseDims.width * 2) / 3),
+            height: Math.round((baseDims.height * 2) / 3),
+          }
+        : baseDims;
     const cachedLayers = createCachedExportLayers(dims.width, dims.height, {
       aspectRatio,
       backgroundPreset: bgPreset,
@@ -327,7 +335,7 @@ export function VideoExportStudioModal({
               setExportStatusText(
                 prog.phase === 'finalizing'
                   ? 'Finalizing MP4...'
-                  : `Rendering frame ${prog.currentFrame}/${prog.totalFrames} (${exportFps} FPS)`,
+                  : `${prog.currentFrame}/${prog.totalFrames} · ${prog.renderFps ?? 0} fps (3D ${prog.webglMs ?? 0}ms · Blit ${prog.blitMs ?? 0}ms · Enc ${prog.encodeMs ?? 0}ms)`,
               );
             },
             isCancelled: () => cancelled,
@@ -602,6 +610,7 @@ export function VideoExportStudioModal({
     displayTitle,
     displayTrackName,
     exportFps,
+    exportResolution,
     metadata,
     onCaptureAudioStream,
     onExportAudioRangePcm,
@@ -832,6 +841,24 @@ export function VideoExportStudioModal({
                     </button>
                   );
                 })}
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                {(['1080p', '720p'] as const).map((res) => (
+                  <button
+                    key={res}
+                    type="button"
+                    disabled={isExporting}
+                    onClick={() => setExportResolution(res)}
+                    className={`h-8 rounded-lg border font-mono text-[11px] font-medium disabled:opacity-45 ${
+                      exportResolution === res
+                        ? 'border-[#3b82f6]/60 bg-[#3b82f6]/18 text-white'
+                        : 'border-white/8 bg-[#111215] text-neutral-400'
+                    }`}
+                  >
+                    {res === '1080p' ? '1080p Full HD' : '720p Fast (2.2×)'}
+                  </button>
+                ))}
               </div>
 
               <div className="grid grid-cols-3 gap-1.5">

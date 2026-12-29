@@ -437,7 +437,7 @@ function OfflineRenderBridge({
   useEffect(() => {
     renderFrameRef.current = (deltaSec: number) => {
       virtualMsRef.current += deltaSec * 1000;
-      advance(virtualMsRef.current, true);
+      advance(virtualMsRef.current, false);
     };
     return () => {
       renderFrameRef.current = null;

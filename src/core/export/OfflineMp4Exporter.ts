@@ -16,6 +16,10 @@ export interface OfflineExportProgress {
   percent: number;
   currentFrame: number;
   totalFrames: number;
+  renderFps?: number;
+  webglMs?: number;
+  blitMs?: number;
+  encodeMs?: number;
 }
 
 export interface OfflineMp4Params {
@@ -306,6 +310,11 @@ export async function renderOfflineMp4Video(
   const dynRgb = { r: 0, g: 0, b: 0 };
   const dynTint = { r: 0, g: 0, b: 0, alpha: 0.42 };
   let lastYieldPerf = performance.now();
+  const encodeStartPerf = lastYieldPerf;
+  let sumWebglMs = 0;
+  let sumBlitMs = 0;
+  let sumEncodeMs = 0;
+  let sampledFrames = 0;
 
   try {
     // 1. Encode offline stereo AAC audio first (exact sample-accurate sync!)
@@ -376,10 +385,12 @@ export async function renderOfflineMp4Video(
       );
 
       // Render exact 2D tab frame & 3D WebGL frame synchronously
+      const t0 = performance.now();
       if (params.tabCanvas) {
         params.renderTabSync(songTimeMs);
       }
       params.renderSceneSync(deltaSec);
+      const t1 = performance.now();
 
       let dynamicBgTint: typeof dynTint | null = null;
       if (params.dynamicBgEnabled) {
@@ -407,6 +418,7 @@ export async function renderOfflineMp4Video(
         overlayOpacity,
         dynamicBgTint,
       );
+      const t2 = performance.now();
 
       const frame = new VideoFrame(compositor, {
         timestamp: k * frameDurationUs,
@@ -414,6 +426,12 @@ export async function renderOfflineMp4Video(
       });
       videoEncoder.encode(frame, { keyFrame: k % keyFrameInterval === 0 });
       frame.close();
+      const t3 = performance.now();
+
+      sumWebglMs += t1 - t0;
+      sumBlitMs += t2 - t1;
+      sumEncodeMs += t3 - t2;
+      sampledFrames += 1;
 
       while (videoEncoder.encodeQueueSize > 24 && !params.isCancelled()) {
         await new Promise((r) => setTimeout(r, 0));
@@ -423,11 +441,16 @@ export async function renderOfflineMp4Video(
       const nowPerf = performance.now();
       if (nowPerf - lastYieldPerf >= 180 || k === totalFrames - 1) {
         lastYieldPerf = nowPerf;
+        const elapsedSecAll = Math.max(0.01, (nowPerf - encodeStartPerf) / 1000);
         params.onProgress({
           phase: 'encoding',
           percent: Math.round(((k + 1) / totalFrames) * 100),
           currentFrame: k + 1,
           totalFrames,
+          renderFps: Math.round((k + 1) / elapsedSecAll),
+          webglMs: Math.round((sumWebglMs / Math.max(1, sampledFrames)) * 10) / 10,
+          blitMs: Math.round((sumBlitMs / Math.max(1, sampledFrames)) * 10) / 10,
+          encodeMs: Math.round((sumEncodeMs / Math.max(1, sampledFrames)) * 10) / 10,
         });
         await new Promise((r) => setTimeout(r, 0));
       }

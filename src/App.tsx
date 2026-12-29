@@ -286,18 +286,20 @@ export default function App() {
             )}
 
             <div className="relative min-h-0 flex-1">
-              <FretboardScene
-                stringCount={studio.activeStringCount}
-                tuning={studio.activeTuning}
-                trackName={studio.selectedTrack?.name ?? 'Studio Preview'}
-                instrumentFilter={studio.instrumentFilter}
-                instrumentModel={studio.instrumentModel}
-                onInstrumentModelChange={studio.handleInstrumentModelChange}
-                cameraPreset={studio.cameraPreset}
-                onCameraPresetChange={studio.handleCameraPresetChange}
-                targetFps={studio.targetFps}
-                onTargetFpsChange={studio.handleTargetFpsChange}
-              />
+              {!studio.exportStudioOpen && (
+                <FretboardScene
+                  stringCount={studio.activeStringCount}
+                  tuning={studio.activeTuning}
+                  trackName={studio.selectedTrack?.name ?? 'Studio Preview'}
+                  instrumentFilter={studio.instrumentFilter}
+                  instrumentModel={studio.instrumentModel}
+                  onInstrumentModelChange={studio.handleInstrumentModelChange}
+                  cameraPreset={studio.cameraPreset}
+                  onCameraPresetChange={studio.handleCameraPresetChange}
+                  targetFps={studio.targetFps}
+                  onTargetFpsChange={studio.handleTargetFpsChange}
+                />
+              )}
 
               <div className="pointer-events-none absolute bottom-3 left-3 z-10">
                 <FingerLegend />
