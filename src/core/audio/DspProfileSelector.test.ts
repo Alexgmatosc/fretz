@@ -34,12 +34,16 @@ describe('DspProfileSelector', () => {
     expect(detectDspProfile(makeTrack({ name: 'Guitar', midiProgram: 26 }))).toBe('clean-guitar');
   });
 
-  it('detects distorted guitar for overdrive/distortion GM programs and lead/metal names', () => {
+  it('detects clean vs distorted guitar respecting GM program over generic Lead role', () => {
     expect(detectDspProfile(makeTrack({ name: 'Guitar', midiProgram: 30 }))).toBe(
       'distorted-guitar',
     );
-    expect(detectDspProfile(makeTrack({ name: 'Lead Guitar', midiProgram: 27 }))).toBe(
+    expect(detectDspProfile(makeTrack({ name: 'Lead Guitar', midiProgram: 30 }))).toBe(
       'distorted-guitar',
+    );
+    // Generic "Lead Guitar" with GM #27 (Clean Electric Guitar, e.g. Querer Querernos) stays clean!
+    expect(detectDspProfile(makeTrack({ name: 'Lead Guitar', midiProgram: 27 }))).toBe(
+      'clean-guitar',
     );
     expect(detectDspProfile(makeTrack({ name: 'Heavy Riff', midiProgram: 28 }))).toBe(
       'distorted-guitar',

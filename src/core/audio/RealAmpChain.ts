@@ -17,6 +17,12 @@ export interface ProfileAmpRig {
   inputGain: number;
   outputGain: number;
   slimSize?: number;
+  /** Post-cabinet studio tone shaping (calibrated via A/B benchmark against real guitar stems) */
+  warmthBoostDb: number;
+  highShelfFreqHz: number;
+  highShelfGainDb: number;
+  compThresholdDb: number;
+  compRatio: number;
   /** Lightweight Eco-mode preamp parameters when NAM WASM is not used */
   ecoDrive: number;
   ecoLowpassHz: number;
@@ -33,11 +39,16 @@ export const PROFILE_AMP_RIGS: Record<DspProfileId, ProfileAmpRig> = {
     irName: 'Eminence Governor 1x12',
     irMix: 1.0,
     inputGain: 1.0,
-    outputGain: 1.05,
+    outputGain: 1.55,
     slimSize: 0.45,
-    ecoDrive: 1.25,
-    ecoLowpassHz: 6200,
-    ecoUseCompressor: false,
+    warmthBoostDb: 3.0,
+    highShelfFreqHz: 1400,
+    highShelfGainDb: -6.5,
+    compThresholdDb: -18,
+    compRatio: 2.8,
+    ecoDrive: 1.2,
+    ecoLowpassHz: 4200,
+    ecoUseCompressor: true,
   },
   'acoustic-guitar': {
     namModelUrl: null,
@@ -46,9 +57,14 @@ export const PROFILE_AMP_RIGS: Record<DspProfileId, ProfileAmpRig> = {
     irName: 'Warm Body / Mic IR',
     irMix: 0.42,
     inputGain: 1.0,
-    outputGain: 1.15,
+    outputGain: 1.35,
+    warmthBoostDb: 2.0,
+    highShelfFreqHz: 3200,
+    highShelfGainDb: -2.0,
+    compThresholdDb: -16,
+    compRatio: 2.2,
     ecoDrive: 1.0,
-    ecoLowpassHz: 8500,
+    ecoLowpassHz: 7500,
     ecoUseCompressor: false,
   },
   bass: {
@@ -58,7 +74,12 @@ export const PROFILE_AMP_RIGS: Record<DspProfileId, ProfileAmpRig> = {
     irName: 'Ampeg 8x10 Cab',
     irMix: 1.0,
     inputGain: 0.95,
-    outputGain: 1.08,
+    outputGain: 1.25,
+    warmthBoostDb: 2.5,
+    highShelfFreqHz: 2400,
+    highShelfGainDb: -3.5,
+    compThresholdDb: -20,
+    compRatio: 4.0,
     ecoDrive: 1.15,
     ecoLowpassHz: 3200,
     ecoUseCompressor: true,
@@ -70,9 +91,14 @@ export const PROFILE_AMP_RIGS: Record<DspProfileId, ProfileAmpRig> = {
     irName: 'Mesa 4x12 OS V30',
     irMix: 1.0,
     inputGain: 1.15,
-    outputGain: 0.9,
+    outputGain: 1.15,
+    warmthBoostDb: 1.2,
+    highShelfFreqHz: 3600,
+    highShelfGainDb: -2.5,
+    compThresholdDb: -14,
+    compRatio: 2.0,
     ecoDrive: 4.5,
-    ecoLowpassHz: 4800,
+    ecoLowpassHz: 4600,
     ecoUseCompressor: false,
   },
   'distorted-bass': {
@@ -82,7 +108,12 @@ export const PROFILE_AMP_RIGS: Record<DspProfileId, ProfileAmpRig> = {
     irName: 'Ampeg 8x10 Cab',
     irMix: 1.0,
     inputGain: 1.45,
-    outputGain: 0.95,
+    outputGain: 1.15,
+    warmthBoostDb: 2.0,
+    highShelfFreqHz: 2800,
+    highShelfGainDb: -3.0,
+    compThresholdDb: -20,
+    compRatio: 4.2,
     ecoDrive: 2.6,
     ecoLowpassHz: 3600,
     ecoUseCompressor: true,
@@ -119,6 +150,9 @@ export class NamStudioAmpChain implements IRealAmpChain {
   private chain: Chain | null = null;
   private ampNode: NamNode | null = null;
   private cabNode: IrNode | null = null;
+  private warmthEq: BiquadFilterNode;
+  private highShelfEq: BiquadFilterNode;
+  private studioComp: DynamicsCompressorNode;
   private masterGain: GainNode;
   private irCache = new Map<string, AudioBuffer>();
   private currentProfile: DspProfileId | null = null;
@@ -126,8 +160,29 @@ export class NamStudioAmpChain implements IRealAmpChain {
 
   constructor(ctx: AudioContext) {
     this.ctx = ctx;
+    this.warmthEq = ctx.createBiquadFilter();
+    this.warmthEq.type = 'peaking';
+    this.warmthEq.frequency.value = 340;
+    this.warmthEq.Q.value = 0.8;
+    this.warmthEq.gain.value = 2.5;
+
+    this.highShelfEq = ctx.createBiquadFilter();
+    this.highShelfEq.type = 'highshelf';
+    this.highShelfEq.frequency.value = 1400;
+    this.highShelfEq.gain.value = -5.0;
+
+    this.studioComp = ctx.createDynamicsCompressor();
+    this.studioComp.threshold.value = -18;
+    this.studioComp.ratio.value = 2.8;
+    this.studioComp.attack.value = 0.008;
+    this.studioComp.release.value = 0.14;
+
     this.masterGain = ctx.createGain();
-    this.masterGain.gain.value = 0.85;
+    this.masterGain.gain.value = 0.9;
+
+    this.warmthEq.connect(this.highShelfEq);
+    this.highShelfEq.connect(this.studioComp);
+    this.studioComp.connect(this.masterGain);
   }
 
   public get input(): AudioNode {
@@ -153,7 +208,7 @@ export class NamStudioAmpChain implements IRealAmpChain {
 
     const cab = new IrNode(this.ctx);
     const chain = new Chain(this.ctx, [amp, cab]);
-    chain.output.connect(this.masterGain);
+    chain.output.connect(this.warmthEq);
 
     this.ampNode = amp;
     this.cabNode = cab;
@@ -185,6 +240,11 @@ export class NamStudioAmpChain implements IRealAmpChain {
     if (this.disposed || this.currentProfile !== profileId) return;
 
     this.cabNode.load(irBuf, { mix: rig.irMix, normalize: true });
+    this.warmthEq.gain.setTargetAtTime(rig.warmthBoostDb, this.ctx.currentTime, 0.015);
+    this.highShelfEq.frequency.setTargetAtTime(rig.highShelfFreqHz, this.ctx.currentTime, 0.015);
+    this.highShelfEq.gain.setTargetAtTime(rig.highShelfGainDb, this.ctx.currentTime, 0.015);
+    this.studioComp.threshold.setTargetAtTime(rig.compThresholdDb, this.ctx.currentTime, 0.015);
+    this.studioComp.ratio.setTargetAtTime(rig.compRatio, this.ctx.currentTime, 0.015);
     if (modelJson) {
       await this.ampNode.loadModel(
         modelJson,
@@ -218,10 +278,12 @@ export class NamStudioAmpChain implements IRealAmpChain {
     } catch {
       // Ignore
     }
-    try {
-      this.masterGain.disconnect();
-    } catch {
-      // Ignore
+    for (const node of [this.warmthEq, this.highShelfEq, this.studioComp, this.masterGain]) {
+      try {
+        node.disconnect();
+      } catch {
+        // Ignore
+      }
     }
     this.chain = null;
     this.ampNode = null;

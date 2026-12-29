@@ -41,8 +41,9 @@ export const DSP_PROFILES: ReadonlyArray<DspProfileMeta> = [
   },
 ];
 
-const DISTORTION_RE =
-  /\b(dist|distortion|distorted|overdrive|overdriven|od|metal|heavy|lead|solo|fuzz|crunch|gain|high[- ]?gain|rhythm\s+dist)\b/i;
+const EXPLICIT_DISTORTION_RE =
+  /\b(dist|distortion|distorted|overdrive|overdriven|od|metal|heavy|fuzz|crunch|gain|high[- ]?gain)\b/i;
+const ROLE_LEAD_RE = /\b(lead|solo)\b/i;
 const ACOUSTIC_RE = /\b(acoustic|nylon|steel|classical|folk|dreadnought|unplugged|spanish)\b/i;
 const CLEAN_RE = /\b(clean|jazz|chorus|funk|twang|muted\s+guitar)\b/i;
 const BASS_RE = /\b(bass|slap|pick\s+bass|fretless|sub)\b/i;
@@ -60,29 +61,30 @@ export function detectDspProfile(track: TrackInfo | null | undefined): DspProfil
     track.instrument === 'Bass' || (program >= 32 && program <= 39) || BASS_RE.test(name);
 
   if (isBass) {
-    if (DISTORTION_RE.test(name)) {
+    if (EXPLICIT_DISTORTION_RE.test(name)) {
       return 'distorted-bass';
     }
     return 'bass';
   }
 
-  // Track name overrides take precedence for user clarity (e.g. "Lead Guitar" on GM 27)
+  // Explicit tone keywords override GM program (e.g. "Heavy Riff" or "Acoustic Strumming")
   if (ACOUSTIC_RE.test(name)) {
     return 'acoustic-guitar';
   }
-  if (DISTORTION_RE.test(name)) {
+  if (EXPLICIT_DISTORTION_RE.test(name)) {
     return 'distorted-guitar';
   }
   if (CLEAN_RE.test(name)) {
     return 'clean-guitar';
   }
 
-  // General MIDI Guitar family (24..31)
+  // General MIDI Guitar family (24..31) — authoritative over generic role words like "Lead"
   if (program === 24 || program === 25) return 'acoustic-guitar';
   if (program >= 26 && program <= 28) return 'clean-guitar';
   if (program >= 29 && program <= 31) return 'distorted-guitar';
 
-  // Fallback by instrument class
+  // Fallback when GM program is absent/generic
+  if (ROLE_LEAD_RE.test(name)) return 'distorted-guitar';
   if (track.instrument === 'Guitar') return 'clean-guitar';
   return 'clean-guitar';
 }
