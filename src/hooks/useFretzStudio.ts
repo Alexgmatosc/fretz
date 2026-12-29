@@ -191,12 +191,6 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     const unsubscribeEngine = engineManager.subscribe((snapshot) => {
       useAppStore.getState().setAudioEngineSnapshot(snapshot);
       syncAudioRouting();
-      if (
-        (snapshot.activeMode === 'nam-studio' || snapshot.activeMode === 'eco-ir') &&
-        playbackRef.trackNotes.length > 0
-      ) {
-        void engineManager.prefetchTrackNotes(playbackRef.trackNotes);
-      }
     });
     void engineManager.init();
 

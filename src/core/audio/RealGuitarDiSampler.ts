@@ -489,21 +489,24 @@ export class RealGuitarDiSampler {
       vibratoOsc.start(safeStart);
     }
 
-    // Natural amplitude envelope (full sustain + clean release; SFZ dead-note hold=20ms decay=30ms)
+    // Natural guitar sustain/release: let arpeggiated notes across different strings ring out
+    // naturally (per-string mono-choke handles same-string re-picks cleanly without marimba cutoff).
     const releaseSec =
       selection.articulation === 'dead'
         ? 0.03
         : selection.articulation === 'palm-mute'
-          ? 0.07
+          ? 0.08
           : note.isLetRing
-            ? 0.45
-            : 0.09;
+            ? 0.65
+            : 0.36;
     const effectiveDur =
       selection.articulation === 'dead'
         ? 0.05
-        : note.isLetRing
-          ? Math.min(3.0, durationSec * 1.45)
-          : durationSec;
+        : selection.articulation === 'palm-mute'
+          ? Math.min(0.45, durationSec)
+          : note.isLetRing
+            ? Math.min(3.0, durationSec * 1.6)
+            : Math.min(2.8, Math.max(durationSec, 0.28));
     const stopAt = Math.min(
       safeStart + buffer.duration / Math.max(0.25, selection.playbackRate),
       safeStart + effectiveDur + releaseSec,

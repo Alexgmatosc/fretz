@@ -35,7 +35,6 @@ export class RealGuitarAudioEngine implements IAudioEngine {
   private ctx: AudioContext | null = null;
   private sampler: RealGuitarDiSampler | null = null;
   private ampChain: IRealAmpChain | null = null;
-  private telemetryTimer: number | null = null;
 
   private initialized = false;
   private disposed = false;
@@ -121,15 +120,7 @@ export class RealGuitarAudioEngine implements IAudioEngine {
     this.ampChain = ampChain;
     this.sampler.setTranspose(this.transposeSemitones);
     this.initialized = true;
-
-    // Periodic lightweight telemetry (~600 ms, never per-frame)
-    this.telemetryTimer = Number(
-      globalThis.setInterval(() => {
-        if (!this.disposed && this.initialized) {
-          this.onTelemetry?.(this.getTelemetry());
-        }
-      }, 600),
-    );
+    this.onTelemetry?.(this.getTelemetry());
   }
 
   public setEnabled(enabled: boolean): void {
@@ -179,7 +170,6 @@ export class RealGuitarAudioEngine implements IAudioEngine {
   public async prefetchTrackNotes(trackNotes: ReadonlyArray<NoteEvent>): Promise<void> {
     if (!this.sampler || this.disposed) return;
     await this.sampler.prefetchForTrack(trackNotes);
-    this.onTelemetry?.(this.getTelemetry());
   }
 
   public unlock(): void {
@@ -264,10 +254,6 @@ export class RealGuitarAudioEngine implements IAudioEngine {
     if (this.disposed) return;
     this.disposed = true;
     this.initialized = false;
-    if (this.telemetryTimer !== null) {
-      globalThis.clearInterval(this.telemetryTimer);
-      this.telemetryTimer = null;
-    }
     this.sampler?.dispose();
     this.sampler = null;
     if (this.ampChain) {
