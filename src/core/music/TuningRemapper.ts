@@ -1018,18 +1018,35 @@ export function suggestOptimalCapo(
   const isBass = targetTuning.length <= 5 && Math.max(...targetTuning) <= 48;
   if (isBass || notes.length === 0) return 0;
 
-  // Sample up to 240 notes evenly across the song so capo suggestion stays instant on huge GP files
-  const sampleNotes =
-    notes.length <= 240
-      ? notes
-      : (() => {
-          const step = Math.ceil(notes.length / 240);
-          const out: NoteEvent[] = [];
-          for (let i = 0; i < notes.length; i += step) {
-            out.push(notes[i]!);
-          }
-          return out;
-        })();
+  // Group into simultaneous chord clusters first so sampling never splits a chord across strings
+  const clusters: NoteEvent[][] = [];
+  let idx = 0;
+  while (idx < notes.length) {
+    const startMs = notes[idx]!.startMs;
+    const cluster: NoteEvent[] = [];
+    while (idx < notes.length && notes[idx]!.startMs - startMs <= CHORD_CLUSTER_MS) {
+      cluster.push(notes[idx]!);
+      idx += 1;
+    }
+    clusters.push(cluster);
+  }
+
+  const MAX_SAMPLE_CLUSTERS = 72;
+  const MAX_SAMPLE_NOTES = 300;
+  const sampleNotes: NoteEvent[] = [];
+  if (notes.length <= MAX_SAMPLE_NOTES && clusters.length <= MAX_SAMPLE_CLUSTERS) {
+    sampleNotes.push(...notes);
+  } else {
+    const targetClusters = Math.min(clusters.length, MAX_SAMPLE_CLUSTERS);
+    for (let k = 0; k < targetClusters; k++) {
+      const clusterIndex = Math.floor((k * clusters.length) / targetClusters);
+      const cluster = clusters[clusterIndex]!;
+      if (sampleNotes.length > 0 && sampleNotes.length + cluster.length > MAX_SAMPLE_NOTES) {
+        break;
+      }
+      sampleNotes.push(...cluster);
+    }
+  }
 
   const scoreCapo = (capo: number): number => {
     const stats = runRemapInternal(sampleNotes, targetTuning, pitchShiftSemitones, capo);

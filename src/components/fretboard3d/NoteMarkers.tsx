@@ -137,6 +137,7 @@ function getTechniqueBadge(note: NoteEvent): { text: string; color: string } {
 
 interface NoteMarkersProps {
   stringCount: number;
+  capoFret?: number;
 }
 
 /**
@@ -146,8 +147,12 @@ interface NoteMarkersProps {
  * - Per-slot `lastColorHex` caching eliminates redundant `mat.color.set(...)` calls every frame.
  * - Active discs physically ride sideways with bent & vibrato strings!
  */
-export function NoteMarkers({ stringCount }: NoteMarkersProps) {
+export function NoteMarkers({ stringCount, capoFret = 0 }: NoteMarkersProps) {
   const count = Math.max(4, Math.min(8, stringCount));
+  const capoFretRef = useRef(capoFret);
+  useEffect(() => {
+    capoFretRef.current = capoFret;
+  }, [capoFret]);
 
   // Batched InstancedMesh refs (68 meshes -> 5 draw calls!)
   const activeCollarInstRef = useRef<THREE.InstancedMesh | null>(null);
@@ -266,9 +271,10 @@ export function NoteMarkers({ stringCount }: NoteMarkersProps) {
       if (!group) continue;
 
       const note = activeNotes[i];
-      // Open ringing strings (fret 0, not muted) omit the fretboard focus marker;
-      // DynamicStrings highlights & vibrates them in red.
-      if (!note || (note.fret === 0 && !note.isMuted)) {
+      const openFret = capoFretRef.current;
+      // Open ringing strings (fret === capoFret, not muted) omit the fretboard focus marker
+      // so no disc gets occluded under CapoBar3D; DynamicStrings highlights & vibrates them in red.
+      if (!note || (note.fret === openFret && !note.isMuted)) {
         group.visible = false;
         if (connector) connector.visible = false;
         if (bendStretch) bendStretch.visible = false;
@@ -452,7 +458,8 @@ export function NoteMarkers({ stringCount }: NoteMarkersProps) {
       if (!group) continue;
 
       const note = upcomingNotes[i];
-      if (!note || (note.fret === 0 && !note.isMuted)) {
+      const openFret = capoFretRef.current;
+      if (!note || (note.fret === openFret && !note.isMuted)) {
         group.visible = false;
         if (ghostVisibleFlags.current[i] === 1) {
           ghostVisibleFlags.current[i] = 0;

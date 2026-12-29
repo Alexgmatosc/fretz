@@ -9,6 +9,7 @@ interface TuningDrawerProps {
   onCapoEnabledChange: (enabled: boolean) => void;
   onCapoAutoChange: (auto: boolean) => void;
   onCapoFretChange: (fret: number) => void;
+  onResetTuning: () => void;
 }
 
 export function TuningDrawer({
@@ -17,6 +18,7 @@ export function TuningDrawer({
   onCapoEnabledChange,
   onCapoAutoChange,
   onCapoFretChange,
+  onResetTuning,
 }: TuningDrawerProps) {
   const tuningOpen = useAppStore((s) => s.tuningOpen);
   const setTuningOpen = useAppStore((s) => s.setTuningOpen);
@@ -69,11 +71,7 @@ export function TuningDrawer({
             {hasCustomState && (
               <button
                 type="button"
-                onClick={() => {
-                  onTargetTuningChange(null);
-                  onTransposeChange(0);
-                  onCapoEnabledChange(false);
-                }}
+                onClick={onResetTuning}
                 className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-neutral-400 transition hover:bg-white/6 hover:text-white"
               >
                 <RotateCcw className="h-3 w-3" aria-hidden="true" />

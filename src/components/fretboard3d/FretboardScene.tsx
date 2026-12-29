@@ -826,10 +826,10 @@ export function FretboardScene({
                   <NeckMesh stringCount={stringCount} preset={preset} />
                 </>
               )}
-              <DynamicStrings stringCount={stringCount} preset={preset} />
+              <DynamicStrings stringCount={stringCount} preset={preset} capoFret={capoFret} />
               {capoFret > 0 && <CapoBar3D capoFret={capoFret} stringCount={stringCount} />}
-              <NoteMarkers stringCount={stringCount} />
-              <LeapingCometOrbs stringCount={stringCount} />
+              <NoteMarkers stringCount={stringCount} capoFret={capoFret} />
+              <LeapingCometOrbs stringCount={stringCount} capoFret={capoFret} />
               <FretNumbers
                 stringCount={stringCount}
                 tuning={tuning}

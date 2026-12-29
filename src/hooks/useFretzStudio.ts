@@ -769,6 +769,10 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     [applyTuningAndPitch],
   );
 
+  const handleResetTuning = useCallback(() => {
+    applyTuningAndPitch(null, 0, { enabled: false, auto: true, fret: 0 });
+  }, [applyTuningAndPitch]);
+
   const handleTargetTuningChange = useCallback(
     (presetId: string | null) => {
       const currentPitch = useAppStore.getState().transposeSemitones;
@@ -1049,6 +1053,7 @@ export function useFretzStudio(alphaTabHostRef: RefObject<HTMLDivElement | null>
     handleCapoEnabledChange,
     handleCapoAutoChange,
     handleCapoFretChange,
+    handleResetTuning,
     handleToggleMute,
     handleToggleSolo,
     handleVolumeChange,
